@@ -29,8 +29,10 @@ Personal web app to monitor and control PSA/Stellantis electric cars (tested wit
   the odometer shows the car has not moved.
 
 ### Pages
-- **Dashboard** — battery and range, automation state, 30-day charging cost (and cost per 100 km), cable,
-  mileage, battery health, quick actions, today's tariff strip, last-24 h battery chart and activity.
+- **Dashboard** — a grid of widgets: battery and range, automation state, 30-day charging cost (and cost per
+  100 km), cable, mileage, battery health, quick actions, a map with the car's position, today's tariff strip,
+  last-24 h battery chart and activity. "Customise" lets you drag, resize, remove and add widgets; each screen
+  size (wide, medium, narrow) keeps its own layout, and a size you never arranged follows the wide one.
 - **Automation** — tabs for *Rules* (switches, offset, battery-limit slider, what happens at each place, next
   events), *Tariff* (weekly grid in 15-minute blocks, summer June–October / winter November–May, "Reset EDA"),
   *Prices* (per-period prices with an effective-from date, plus VAT — 16 % by default) and *Activity*.
@@ -45,12 +47,15 @@ Personal web app to monitor and control PSA/Stellantis electric cars (tested wit
 - **Control** — state of each function with only the actions that change it: "Charge now" (overrides the
   automation until the limit or unplug), climate control, locks, lights and horn; recent commands.
 - **Settings** — tabs for *PSA account*, *Car* (battery capacity, refresh interval), *Places* (map editor),
-  *Notifications*, *Language & region* and *Security* (password).
+  *Notifications*, *Language & region*, *Security* (password) and *Logs* (the application log, filtered by
+  date/time and level, with a download button — handy for debugging).
 
 ### Interface and notifications
 - **Responsive** — works on phones (top bar + slide-out menu, card lists) and on wide screens.
 - **Sidebar car card** — car name, battery, range, charging state, data age, MQTT link, wake-up button and
   the auto / light / dark theme switch.
+- **Preferences live on the server** — theme, selected car and dashboard layouts are the same on every device;
+  the browser keeps only the session cookie.
 - **Portuguese (pt-PT) or English**, chosen at first run and changeable later; date format (DD/MM/YYYY,
   YYYY-MM-DD, MM/DD/YYYY), metric or imperial units (display only) and currency symbol (€, £, $ — amounts are
   never converted). 24-hour clock, `Atlantic/Azores` timezone.
@@ -85,7 +90,9 @@ Open `http://<server>:3208` (host port set in `docker-compose.yml`; the containe
 
 1. Choose the language and set the app password.
 2. **Settings → PSA account**: pick the app (MyPeugeot, MyCitroën, …), country and account credentials. If the
-   automatic login fails, the app shows a link to finish the login manually and paste the code.
+   automatic login fails, the app shows a link to finish the login manually, with step-by-step instructions:
+   paste the `mymap://…` address the PSA page redirects to (or just its code). If it says the PSA login page
+   rejected the email or password, go back and check them.
 3. Request the SMS code and enter it together with your mobile app PIN. Every car of the account is added.
 4. **Automation**: check the offset (10 min), battery limit (80 %) and tariff hours; check the prices and VAT.
 5. **Settings → Places**: create Home (and Work) — "use the car's current position" is the quickest way.
@@ -97,8 +104,8 @@ Everything lives in `./data` (mounted at `/data` in the container): database, co
 (`psa_session.json`: tokens and OTP secret) and certificates. The folder is created and restricted automatically
 so only the app can read it; the app runs as a non-root user. Back up this folder and never share it.
 
-The application log is `./data/logs/psacc.log` (rotated: 2 MB, 5 files). It never contains tokens, PIN, SMS code,
-VIN or position. Keep the log level at INFO in production: never enable DEBUG logging there, because HTTP-library
+The application log is `./data/logs/psacc.log` (rotated: 2 MB, 5 files), also readable in **Settings → Logs**.
+It never contains tokens, PIN, SMS code, VIN or position. Keep the log level at INFO in production: never enable DEBUG logging there, because HTTP-library
 debug logs can print the login request URL.
 
 ### Updating
