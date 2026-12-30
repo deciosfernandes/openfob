@@ -10,7 +10,7 @@ from psacc.psa.RemoteCredentials import RemoteCredentials
 from psacc.psa.constants import realm_info, AUTHORIZE_SERVICE
 from psacc.psa.models import VehicleStatus
 from psacc.psa.oauth import OpenIdCredentialManager
-from psacc.psa.rest import PsaRest
+from psacc.psa.rest import LegacyPsaRest
 
 SCOPE = ['openid profile']
 
@@ -38,7 +38,7 @@ class PSAClient:
         self.account_info = AccountInformation(client_id, customer_id, realm, country_code)
         self.vehicles_list = Cars()
         self.customer_id = customer_id
-        self.rest = PsaRest(self.manager, client_id, realm)
+        self.rest = LegacyPsaRest(self.manager, client_id, realm)
         self.brand = brand
         self.manager.proxies = {"http": '', "https": ''}
         self.remote_client = RemoteClient(self.account_info,
