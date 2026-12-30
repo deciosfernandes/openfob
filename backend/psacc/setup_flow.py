@@ -10,6 +10,7 @@ from urllib.parse import quote
 import requests
 
 from psacc import settings, store
+from psacc.api import SWAP_STOP_TIMEOUT_S
 from psacc.gateway import PsaGateway
 from psacc.i18n import t
 from psacc.psa.account import Account, Notifier
@@ -248,5 +249,5 @@ def load_gateways(notifier: Notifier | None = None,
     try:
         return {vin: PsaGateway(account, vin) for vin in vins}
     except BaseException:
-        account.stop()  # a started owner nobody references would keep talking to PSA
+        account.stop(SWAP_STOP_TIMEOUT_S)  # a started owner nobody references would keep talking to PSA
         raise

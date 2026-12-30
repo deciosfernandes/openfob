@@ -7,6 +7,7 @@ import pytest
 import requests
 
 from psacc import settings, setup_flow, store
+from psacc.api import SWAP_STOP_TIMEOUT_S
 from psacc.gateway import PsaGateway
 from psacc.psa.account import Account
 from psacc.psa.otp import otp as otp_mod
@@ -349,6 +350,7 @@ class StubAccount:
 
     def stop(self, timeout=5):
         self.stops += 1
+        self.timeout = timeout
 
 
 def stub_build(monkeypatch) -> list[StubAccount]:
@@ -419,6 +421,7 @@ def test_load_gateways_stops_the_account_when_building_the_gateways_fails(monkey
     with pytest.raises(RuntimeError):
         setup_flow.load_gateways()
     assert len(built) == 1 and built[0].stops == 1
+    assert built[0].timeout == SWAP_STOP_TIMEOUT_S  # as long as before a setup step
 
 
 def test_load_gateways_skips_stored_vins_the_session_does_not_list(monkeypatch):

@@ -155,6 +155,14 @@ def _car_name(gateway: CarGateway) -> str:
         return gateway.vin
 
 
+def _step(what: str, fn: Callable[[], Any]) -> None:
+    """One cleanup step: whatever it raises is logged (type only) and never skips the steps after it."""
+    try:
+        fn()
+    except Exception as exc:
+        logger.warning("could not %s: %s", what, type(exc).__name__)
+
+
 def _close_gateways(gateways: list[CarGateway], timeout: float = STOP_TIMEOUT_S, state=None) -> None:
     """Stops each distinct PSA account once (the cars share it), waiting up to ``timeout`` for its owner thread;
     gateways without one (fakes) are skipped. The stopped account's auth episode is kept on ``state``."""
@@ -169,11 +177,12 @@ def _close_gateways(gateways: list[CarGateway], timeout: float = STOP_TIMEOUT_S,
 
 
 def _shutdown(runtimes: list[CarRuntime], timeout: float = STOP_TIMEOUT_S, state=None) -> None:
-    """Terminal: a stopped poller and a closed engine never act again, even if a poll was still in flight."""
+    """Terminal: a stopped poller and a closed engine never act again, even if a poll was still in flight. Every
+    step runs even when an earlier one raised: above all, the account is always stopped."""
     for rt in runtimes:
-        rt.poller.stop()
+        _step("stop the poller", rt.poller.stop)
     for rt in runtimes:
-        rt.engine.close()
+        _step("close the engine", rt.engine.close)
     _close_gateways([rt.gateway for rt in runtimes], timeout, state)
 
 
@@ -229,9 +238,10 @@ def start_car(app: FastAPI) -> None:
         except Exception as exc:
             logger.warning("could not build the car runtime: %s", type(exc).__name__)
             for rt in cars.values():
-                rt.poller.stop()
-                rt.engine.close()
-            _close_gateways(_listed(loaded), state=state)  # every gateway the factory gave, built into a runtime or not
+                _step("stop the poller", rt.poller.stop)
+                _step("close the engine", rt.engine.close)
+            # every gateway the factory gave, built into a runtime or not
+            _close_gateways(_listed(loaded), SWAP_STOP_TIMEOUT_S, state)
             cars = {}
         if not cars:
             logger.info("no PSA account configured, car features disabled")

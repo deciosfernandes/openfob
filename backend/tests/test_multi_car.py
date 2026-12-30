@@ -241,6 +241,7 @@ class StopCountingAccount:
 
     def __init__(self, auth_episode=None):
         self.stops = 0
+        self.timeouts: list[float] = []
         self.auth_episode = auth_episode
 
     def read(self, vin, wake=False):
@@ -263,6 +264,7 @@ class StopCountingAccount:
 
     def stop(self, timeout=5):
         self.stops += 1
+        self.timeouts.append(timeout)
 
 
 def test_shutdown_stops_the_shared_account_once():
@@ -326,3 +328,42 @@ def test_auth_episode_is_carried_from_the_stopped_account_to_the_next_build(monk
         api.start_car(c.app)  # nothing was stopped in between: the value is kept
         assert list(c.app.state.cars) == ["VINA"]
     assert calls == [None, "otp_required", "otp_required"]
+
+
+def _boom():
+    raise RuntimeError("boom")
+
+
+def test_shutdown_goes_on_when_a_poller_stop_raises():
+    account = StopCountingAccount()
+    gateways = {"VINA": PsaGateway(account, "VINA"), "VINB": PsaGateway(account, "VINB")}
+    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+        first, second = c.app.state.cars["VINA"], c.app.state.cars["VINB"]
+        real_stop = first.poller.stop
+        first.poller.stop = _boom
+        try:
+            api.stop_car(c.app)
+        finally:
+            real_stop()
+        assert account.stops == 1
+        assert c.app.state.cars == {} and c.app.state.gateway is None
+        assert second.poller._stop.is_set() and first.engine._closed and second.engine._closed  # the other steps ran
+    assert account.stops == 1
+
+
+def test_failed_start_cleanup_goes_on_when_an_engine_close_raises(monkeypatch):
+    account = StopCountingAccount()
+    gateways = {"VINA": PsaGateway(account, "VINA"), "VINB": PsaGateway(account, "VINB")}
+    real_engine, built = api.Engine, []
+
+    def engine(gateway, notifier, cars):
+        if built:
+            raise RuntimeError("database is locked")  # the second car fails
+        built.append(real_engine(gateway, notifier, cars=cars))
+        built[-1].close = _boom
+        return built[-1]
+
+    monkeypatch.setattr(api, "Engine", engine)
+    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+        assert account.stops == 1 and account.timeouts == [api.SWAP_STOP_TIMEOUT_S]
+        assert c.app.state.cars == {} and c.app.state.gateway is None and c.app.state.poller is None
