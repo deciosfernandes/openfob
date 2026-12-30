@@ -30,6 +30,7 @@ AUTHORIZE_SELECTORS = [
     'input[type="submit"][value="Erlauben"]',
     'input[type="submit"][value="Autoriser"]',
     '#cvs_from input[type="submit"]',
+    '#consentbutton',  # id-dcr "authorize-consentments" page (seen 30/12/2026)
 ]
 
 TIMEOUT_MS = 60_000
