@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { LocaleProvider } from './i18n'
 import { Shell } from './layout/Shell'
+import { ThemeSync } from './ThemeSync'
 import Automacao from './pages/Automacao'
 import Controlo from './pages/Controlo'
 import Definicoes from './pages/Definicoes'
@@ -18,6 +19,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false,
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <ThemeSync />
       <LocaleProvider>
         <BrowserRouter>
           <Routes>

@@ -37,8 +37,7 @@ import Typography from '@mui/material/Typography'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router'
-import { apiGet, apiSend, type CarSummary } from '../api'
-import { selectVin } from '../lib/car'
+import { apiGet, apiSend, type AuthState, type CarSummary } from '../api'
 import { useStatus } from '../useStatus'
 
 const NAV: { to: string; label: MessageKey; icon: ReactNode }[] = [
@@ -82,11 +81,17 @@ function ageLabel(t: TFunction, min: number): string {
   return min < 60 ? t('common.agoMin', { n: min }) : t('car.agoHoursMin', { h: Math.floor(min / 60), m: String(min % 60).padStart(2, '0') })
 }
 
-/** Auto (follow the OS) / light / dark; MUI remembers the choice in localStorage. */
+/** Auto (follow the OS) / light / dark; the choice is saved on the server (`/api/ui`) and applied by ThemeSync. */
 function ThemeToggle() {
   const { mode, setMode } = useColorScheme()
+  const qc = useQueryClient()
   const t = useT()
-  if (!mode) return null // first render before MUI resolves the stored mode
+  if (!mode) return null // first render before MUI resolves the mode
+  const choose = (v: 'system' | 'light' | 'dark') => {
+    setMode(v)
+    qc.setQueryData<AuthState>(['auth'], (a) => a && { ...a, theme: v }) // ThemeSync follows this
+    void apiSend('PUT', '/api/ui', { theme: v }).catch(() => undefined) // not saved: the choice lasts for this visit
+  }
   const opts = [
     { value: 'system', label: t('car.themeSystem'), icon: <SettingsBrightness sx={{ fontSize: 16 }} /> },
     { value: 'light', label: t('car.themeLight'), icon: <LightMode sx={{ fontSize: 16 }} /> },
@@ -98,7 +103,7 @@ function ThemeToggle() {
       size="small"
       value={mode}
       aria-label={t('car.theme')}
-      onChange={(_, v: 'system' | 'light' | 'dark' | null) => v && setMode(v)}
+      onChange={(_, v: 'system' | 'light' | 'dark' | null) => v && choose(v)}
       sx={{ '& .MuiToggleButton-root': { p: 0.5, color: 'text.secondary' }, '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main' } }}
     >
       {opts.map((o) => (
@@ -128,8 +133,10 @@ function CarPicker({ name, vin }: { name: string; vin?: string }) {
   const pick = (v: string) => {
     setAnchor(null)
     if (v === vin) return
-    selectVin(v)
-    void qc.resetQueries({ predicate: (q) => q.queryKey[0] !== 'auth' && q.queryKey[0] !== 'cars' }) // refetch for the new car
+    // The server remembers the car (every later request is about it); then everything is read again.
+    void apiSend('PUT', '/api/ui', { selected_vin: v })
+      .then(() => qc.resetQueries({ predicate: (q) => q.queryKey[0] !== 'auth' && q.queryKey[0] !== 'cars' }))
+      .catch(() => undefined)
   }
   return (
     <>

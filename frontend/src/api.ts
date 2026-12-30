@@ -1,7 +1,6 @@
 // Types mirror backend/psacc/api/*.py (datetimes are ISO-8601 strings with offset).
 import { translate } from './i18n/core'
 import type { Language } from './i18n/types'
-import { selectedVin } from './lib/car'
 
 export type PeriodType = 'vazio' | 'cheias' | 'ponta'
 export type Action = 'charge' | 'defer'
@@ -129,6 +128,22 @@ export interface AuthState {
   configured: boolean
   logged_in: boolean
   language?: Language // stored UI language, so the login screen speaks it
+  theme?: 'system' | 'light' | 'dark' // stored theme (public for the same reason)
+}
+
+/** Interface preferences kept on the server (`/api/ui`); nothing of them lives in the browser. */
+export interface GridItem {
+  i: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+export type ScreenSize = 'lg' | 'md' | 'sm'
+export interface UiPrefs {
+  theme: 'system' | 'light' | 'dark'
+  selected_vin: string | null
+  dashboard: Partial<Record<ScreenSize, GridItem[]>>
 }
 
 export class ApiError extends Error {
@@ -143,8 +158,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['X-PSACC'] = '1' // CSRF guard: required on every non-GET request
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const vin = selectedVin()
-  if (vin) headers['X-PSACC-VIN'] = vin // which car; the backend uses the default car without it
   const res = await fetch(path, {
     method,
     headers,
