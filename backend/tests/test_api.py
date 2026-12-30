@@ -458,6 +458,84 @@ def test_setup_login_requires_package_name(logged, monkeypatch):
     assert seen[0][0] == "com.psa.mym.mypeugeot"
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_setup_endpoints_stop_then_restart_the_runtime(logged, monkeypatch, fails):
+    """One holder of the session's tokens at a time: no runtime is live while a setup step talks to PSA."""
+    from psacc import setup_flow
+    from psacc.api import setup as setup_api
+    from psacc.psa.session import save_session
+    from tests.psa_fakes import make_session_data
+
+    save_session(make_session_data())
+    order = []
+    monkeypatch.setattr(setup_api, "stop_car", lambda app: order.append("stop"))
+    monkeypatch.setattr(setup_api, "start_car", lambda app: order.append("start"))
+
+    def step(name, result=None):
+        def run(*args):
+            order.append(name)
+            if fails:
+                raise ValueError("boom")
+            return result
+        return run
+
+    monkeypatch.setattr(setup_flow, "start_login", step("login", setup_flow.LoginResult(ok=True)))
+    monkeypatch.setattr(setup_flow, "finish_login", step("code"))
+    monkeypatch.setattr(setup_flow, "request_sms", step("sms"))
+    monkeypatch.setattr(setup_flow, "activate_otp", step("otp"))
+    calls = [("/api/setup/login", {"app_name": "com.psa.mym.mypeugeot", "email": "a@b.pt", "password": "pw",
+                                   "country": "PT"}, "login"),
+             ("/api/setup/code", {"code": "x"}, "code"),
+             ("/api/setup/sms", None, "sms"),
+             ("/api/setup/otp", {"sms_code": "1", "pin": "2"}, "otp")]
+    for path, body, name in calls:
+        order.clear()
+        if fails and name == "login":
+            with pytest.raises(ValueError):  # start_login itself never raises; the runtime still comes back
+                logged.post(path, json=body)
+        else:
+            r = logged.post(path, json=body)
+            assert (r.status_code >= 400) is fails, path
+        assert order == ["stop", name, "start"], path
+
+
+def test_setup_sms_without_session_is_503_and_keeps_the_runtime(logged, monkeypatch):
+    from psacc import store as st
+
+    st.save_psa({"refresh_token": "legacy"})  # the old account file alone is not a session
+    gateway = logged.app.state.gateway
+    r = logged.post("/api/setup/sms")
+    assert r.status_code == 503 and r.json()["detail"] == "Conta PSA não configurada"
+    assert logged.app.state.gateway is gateway
+
+
+@pytest.mark.parametrize("error, status, detail", [
+    ("config", 400, "Não foi possível ativar o OTP (ConfigException)"),
+    ("server", 502, "Servidor OTP indisponível; tente mais tarde (OtpServerError)"),
+])
+def test_setup_otp_wrong_code_and_server_down_answer_differently(logged, monkeypatch, error, status, detail):
+    from psacc import setup_flow
+    from psacc.psa.otp.otp import ConfigException, OtpServerError
+
+    def fail(sms_code, pin):
+        raise ConfigException("refused") if error == "config" else OtpServerError("ConnectionError")
+
+    monkeypatch.setattr(setup_flow, "activate_otp", fail)
+    r = logged.post("/api/setup/otp", json={"sms_code": "123456", "pin": "1234"})
+    assert (r.status_code, r.json()["detail"]) == (status, detail)
+    assert logged.app.state.gateway is not None  # the runtime was rebuilt after the failed step
+
+
+def test_setup_state_otp_ready_reads_the_session(logged):
+    from psacc.psa.session import save_session
+    from tests.psa_fakes import make_session_data
+
+    (settings.DATA_DIR / "otp.bin").write_bytes(b"legacy")
+    assert logged.get("/api/setup/state").json()["otp_ready"] is False  # the legacy file alone is not enough
+    save_session(make_session_data(otp={"device_id": "d", "Kiw": "k"}))
+    assert logged.get("/api/setup/state").json()["otp_ready"] is True
+
+
 def test_automation_and_tariff_changes_retick_engine(logged):
     ticks = []
     logged.app.state.engine.tick = lambda: ticks.append(1)

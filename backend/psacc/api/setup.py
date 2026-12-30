@@ -2,6 +2,8 @@
 
 import dataclasses
 import logging
+import threading
+from contextlib import contextmanager
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -10,8 +12,9 @@ from .. import setup_flow, store
 from ..i18n import Currency, DateFormat, Language, Units, t
 from ..notify import NOTIFICATION_KEYS, NOTIFICATION_TYPES, notification_settings
 from ..psa.constants import BRAND
-from ..psa.otp.otp import otp_path
-from . import no_psa, selected_vin, start_car
+from ..psa.otp.otp import OtpServerError
+from ..psa.session import load_session
+from . import no_psa, selected_vin, start_car, stop_car
 
 logger = logging.getLogger(__name__)
 
@@ -81,47 +84,65 @@ class SettingsIn(BaseModel):
 # ---- PSA account ---------------------------------------------------------------------------------------
 
 
+_setup_lock = threading.Lock()  # one setup step at a time
+
+
+@contextmanager
+def _runtime_stopped(app):
+    """No account owner runs while a setup step talks to PSA or writes the session file (one holder of the
+    rotating tokens); the runtime is rebuilt from the session file afterwards, also when the step failed."""
+    with _setup_lock:
+        stop_car(app)
+        try:
+            yield
+        finally:
+            start_car(app)
+
+
 @router.post("/setup/login")
 def setup_login(body: LoginIn, request: Request) -> dict:
-    result = setup_flow.start_login(body.app_name, body.email, body.password, body.country)
-    if result.ok:
-        start_car(request.app)
+    with _runtime_stopped(request.app):
+        result = setup_flow.start_login(body.app_name, body.email, body.password, body.country)
     return dataclasses.asdict(result)
 
 
 @router.post("/setup/code")
 def setup_code(body: CodeIn, request: Request) -> dict:
-    try:
-        setup_flow.finish_login(body.code)
-    except RuntimeError:
-        raise HTTPException(409, t("setup.no_login")) from None
-    except Exception as exc:
-        logger.warning("finish_login failed: %s", type(exc).__name__)  # message may embed response bodies
-        raise HTTPException(400, t("setup.login_failed", error=type(exc).__name__)) from None
-    start_car(request.app)
+    with _runtime_stopped(request.app):
+        try:
+            setup_flow.finish_login(body.code)
+        except RuntimeError:
+            raise HTTPException(409, t("setup.no_login")) from None
+        except Exception as exc:
+            logger.warning("finish_login failed: %s", type(exc).__name__)  # message may embed response bodies
+            raise HTTPException(400, t("setup.login_failed", error=type(exc).__name__)) from None
     return {"ok": True}
 
 
 @router.post("/setup/sms")
-def setup_sms() -> dict:
-    if store.get_psa() is None:
+def setup_sms(request: Request) -> dict:
+    if load_session() is None:
         raise HTTPException(503, no_psa())
-    try:
-        setup_flow.request_sms()
-    except Exception as exc:
-        logger.warning("request_sms failed: %s", type(exc).__name__)
-        raise HTTPException(502, t("setup.sms_failed", error=type(exc).__name__)) from None
+    with _runtime_stopped(request.app):
+        try:
+            setup_flow.request_sms()
+        except Exception as exc:
+            logger.warning("request_sms failed: %s", type(exc).__name__)
+            raise HTTPException(502, t("setup.sms_failed", error=type(exc).__name__)) from None
     return {"ok": True}
 
 
 @router.post("/setup/otp")
 def setup_otp(body: OtpIn, request: Request) -> dict:
-    try:
-        setup_flow.activate_otp(body.sms_code, body.pin)
-    except Exception as exc:
-        logger.warning("activate_otp failed: %s", type(exc).__name__)
-        raise HTTPException(400, t("setup.otp_failed", error=type(exc).__name__)) from None
-    start_car(request.app)  # stops the old account, then builds a fresh one (state, MQTT) from the session
+    with _runtime_stopped(request.app):  # then a fresh account (state, MQTT) from the session
+        try:
+            setup_flow.activate_otp(body.sms_code, body.pin)
+        except OtpServerError as exc:  # the OTP server failed, not the code or PIN: try again later
+            logger.warning("activate_otp failed: %s", type(exc).__name__)
+            raise HTTPException(502, t("setup.otp_unreachable", error=type(exc).__name__)) from None
+        except Exception as exc:
+            logger.warning("activate_otp failed: %s", type(exc).__name__)
+            raise HTTPException(400, t("setup.otp_failed", error=type(exc).__name__)) from None
     return {"ok": True}
 
 
@@ -132,7 +153,7 @@ def setup_state(request: Request) -> dict:
     return {
         "psa_connected": gateway is not None and gateway.auth_ok(),
         "psa_state": gateway.psa_state() if gateway is not None else "login_required",
-        "otp_ready": otp_path().exists(),
+        "otp_ready": setup_flow.otp_ready(),
         "vin": cfg.vin,  # the default car
         "vins": list(request.app.state.cars) or cfg.vins or ([cfg.vin] if cfg.vin else []),
     }

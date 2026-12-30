@@ -1,13 +1,23 @@
+import base64
+import hashlib
+import logging
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from psacc import settings, setup_flow, store
 from psacc.gateway import PsaGateway
 from psacc.psa.account import Account
-from psacc.psa.session import _from_json, save_session
+from psacc.psa.otp import otp as otp_mod
+from psacc.psa.otp.otp import ConfigException, OtpServerError
+from psacc.psa.session import LoginRequired, Transient, _from_json, load_session, save_session, session_path
+from psacc.psa.setup import app_decoder
+from psacc.psa.setup.app_decoder import AppCredentials
 from psacc.psa.setup.headless_oauth import HeadlessOAuthError
+from tests.psa_fakes import FakeHttp, resp
+
+CODE = "c" * 36  # PSA authorization codes are 36 characters long
 
 
 @pytest.fixture(autouse=True)
@@ -17,52 +27,303 @@ def db(tmp_path, monkeypatch):
     store.init_db("sqlite://")
 
 
-def fake_setup(monkeypatch):
-    client = MagicMock()
-    client.to_dict.return_value = {"refresh_token": "r", "vehicles": []}
-    client.get_vehicles.return_value = []
-    car = MagicMock(vin="VF3TEST")
-    client.vehicles_list = [car]
-    setup = MagicMock()
-    setup.psacc.manager.generate_redirect_url.return_value = "https://auth.example/authorize"
-    setup.psacc.manager.redirect_uri = "mymap://oauth2redirect/pt"
-    setup.connect.return_value = client
-    monkeypatch.setattr(setup_flow, "InitialSetup", MagicMock(return_value=setup))
-    return setup
+def creds(customer_id="AP-1", vehicles=None) -> AppCredentials:
+    return AppCredentials(client_id="cid", client_secret="cs", realm="clientsB2CPeugeot", brand="AP",
+                          country_code="PT", customer_id=customer_id,
+                          user_vehicles=vehicles if vehicles is not None else
+                          [{"vin": "VF3A", "short_label": "NOUVELLE e-208"}])
 
 
-def test_start_login_headless_success_saves_psa(monkeypatch):
-    setup = fake_setup(monkeypatch)
-    headless = MagicMock(return_value="CODE123")
-    monkeypatch.setattr(setup_flow, "get_oauth_code_headless", headless)
-    result = setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT")
-    assert result == setup_flow.LoginResult(ok=True, manual_url=None, error=None)
-    headless.assert_called_once_with("https://auth.example/authorize", "a@b.pt", "pw", "mymap")
-    setup.connect.assert_called_once_with("CODE123")
-    assert store.get_psa() == {"refresh_token": "r", "vehicles": []}
-    assert store.get_config().vin == "VF3TEST"
+def token(access="acc", refresh="ref"):
+    return resp(200, {"access_token": access, "refresh_token": refresh, "expires_in": 3600})
 
 
-def test_start_login_headless_failure_returns_manual_url(monkeypatch):
-    setup = fake_setup(monkeypatch)
-    monkeypatch.setattr(setup_flow, "get_oauth_code_headless",
-                        MagicMock(side_effect=HeadlessOAuthError("boom", "u", "<html>", [])))
-    result = setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT")
-    assert result.ok is False
-    assert result.manual_url == "https://auth.example/authorize"
-    assert "HeadlessOAuthError" in result.error
-    assert "boom" not in result.error
-    assert store.get_psa() is None
-    # the user finishes manually with the code from the redirect
-    monkeypatch.setattr(setup_flow, "_pending", setup)
-    setup_flow.finish_login("MANUAL")
-    setup.connect.assert_called_once_with("MANUAL")
-    assert store.get_psa() is not None
+def vehicles(*refs):
+    return resp(200, {"_embedded": {"vehicles": list(refs)}})
+
+
+CAR_A = {"id": "ida", "vin": "VF3A", "brand": "PEUGEOT"}
+CAR_B = {"id": "idb", "vin": "VF3B", "brand": "PEUGEOT", "label": "e-2008"}
+
+
+def use_http(monkeypatch, script) -> FakeHttp:
+    http = FakeHttp(script)
+    monkeypatch.setattr(setup_flow, "_http", lambda: http)
+    return http
+
+
+def start(monkeypatch, credentials=None, code=CODE):
+    """start_login with stubbed app credentials; the headless login hands back ``code`` (None: it fails)."""
+    monkeypatch.setattr(setup_flow, "fetch_app_credentials", lambda *a: credentials or creds())
+    if code is None:
+        def fail(*a):
+            raise HeadlessOAuthError("boom", "u", "<html>", [])
+        monkeypatch.setattr(setup_flow, "get_oauth_code_headless", fail)
+    else:
+        monkeypatch.setattr(setup_flow, "get_oauth_code_headless", lambda *a: code)
+    return setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT")
+
+
+def test_start_login_headless_failure_returns_manual_url_and_keeps_the_pending_login(monkeypatch):
+    result = start(monkeypatch, code=None)
+    assert result.ok is False and "HeadlessOAuthError" in result.error and "boom" not in result.error
+    url = result.manual_url
+    assert url.startswith("https://idpcvs.peugeot.com/am/oauth2/authorize?client_id=cid&")
+    assert "redirect_uri=mymap%3A%2F%2Foauth2redirect%2Fpt" in url and "code_challenge_method=S256" in url
+    assert setup_flow._pending.redirect_uri == "mymap://oauth2redirect/pt"
+    assert not session_path().exists()  # nothing of a pending login on disk
+    verifier = setup_flow._pending.code_verifier
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii")[:-1]
+    assert f"code_challenge={challenge}&" in url
+    http = use_http(monkeypatch, [token(), vehicles(CAR_A)])
+    setup_flow.finish_login(CODE)  # the user finishes by hand with the code from the redirect
+    body = http.calls[0][2]["data"]
+    assert body == {"grant_type": "authorization_code", "code": CODE, "redirect_uri": "mymap://oauth2redirect/pt",
+                    "code_verifier": verifier}
+    assert load_session() is not None
 
 
 def test_finish_login_without_start_raises():
     with pytest.raises(RuntimeError):
-        setup_flow.finish_login("x")
+        setup_flow.finish_login(CODE)
+
+
+def test_finish_login_checks_the_code_length_before_any_request(monkeypatch):
+    start(monkeypatch, code=None)
+    http = use_http(monkeypatch, [])
+    with pytest.raises(ValueError, match="36"):
+        setup_flow.finish_login("short")
+    assert http.calls == []
+
+
+def test_finish_login_writes_session_and_config(monkeypatch):
+    http = use_http(monkeypatch, [token(), vehicles(CAR_A, CAR_B)])
+    assert start(monkeypatch).ok
+    data = load_session()
+    assert (data.oauth_access, data.oauth_refresh) == ("acc", "ref")
+    assert (data.client_id, data.client_secret, data.realm, data.brand, data.country_code, data.customer_id) == \
+        ("cid", "cs", "clientsB2CPeugeot", "AP", "PT", "AP-1")
+    assert data.vehicles == [{"vin": "VF3A", "id": "ida", "brand": "PEUGEOT", "label": "e-208"},  # from user info
+                             {"vin": "VF3B", "id": "idb", "brand": "PEUGEOT", "label": "e-2008"}]
+    assert data.otp is None and data.remote_refresh is None
+    cfg = store.get_config()
+    assert (cfg.vin, cfg.vins) == ("VF3A", ["VF3A", "VF3B"])
+    assert http.calls[1][2]["headers"]["Authorization"] == "Bearer acc"
+    assert setup_flow._pending is None
+
+
+def test_finish_login_backfills_history_to_the_default_car(monkeypatch):
+    store.add_battery_sample("x", datetime(2026, 1, 1, tzinfo=timezone.utc), 50, False)
+    with store._session() as s:  # a row recorded before multi-car
+        s.add(store.BatterySampleRow(at=datetime(2026, 1, 2, tzinfo=timezone.utc), soc=60, charging=False))
+        s.commit()
+    use_http(monkeypatch, [token(), vehicles(CAR_A, CAR_B)])
+    assert start(monkeypatch).ok
+    since = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    assert [b.soc for b in store.battery_samples("VF3A", since)] == [60]
+
+
+OLD = {"client_id": "old-cid", "client_secret": "old-cs", "realm": "clientsB2CPeugeot", "brand": "AP",
+       "country_code": "PT", "customer_id": "AP-1", "oauth_refresh": "old-ref", "oauth_access": "old-acc",
+       "vehicles": [{"vin": "VF3A", "id": "old", "brand": "PEUGEOT", "label": "old"}],
+       "remote_refresh": "rr", "remote_access": "ra", "remote_at": "2026-12-01T10:00:00+00:00",
+       "otp": {"device_id": "dev", "Kiw": "k"}, "otp_used": ["2026-12-29T10:00:00+00:00"], "otp_rejections": 2,
+       "otp_retry_at": "2026-12-31T10:00:00+00:00"}
+
+
+def test_relogin_same_customer_keeps_otp_and_remote_tokens(monkeypatch):
+    save_session(_from_json(OLD))
+    use_http(monkeypatch, [token(), vehicles(CAR_A)])
+    assert start(monkeypatch).ok
+    data, old = load_session(), _from_json(OLD)
+    for name in ("otp", "remote_refresh", "remote_access", "remote_at", "otp_used", "otp_rejections",
+                 "otp_retry_at"):
+        assert getattr(data, name) == getattr(old, name), name
+    assert (data.client_id, data.client_secret, data.oauth_refresh) == ("cid", "cs", "ref")
+    assert data.vehicles[0]["id"] == "ida"
+
+
+def test_relogin_other_customer_drops_them(monkeypatch):
+    save_session(_from_json(OLD))
+    use_http(monkeypatch, [token(), vehicles(CAR_A)])
+    assert start(monkeypatch, credentials=creds(customer_id="AP-2")).ok
+    data = load_session()
+    assert data.customer_id == "AP-2"
+    assert (data.otp, data.remote_refresh, data.remote_access, data.remote_at) == (None, None, None, None)
+    assert (data.otp_used, data.otp_rejections, data.otp_retry_at) == ([], 0, None)
+
+
+def test_relogin_keeps_default_car(monkeypatch):
+    cfg = store.get_config()
+    cfg.vin, cfg.vins = "VF3B", ["VF3B", "VF3A"]
+    store.save_config(cfg)
+    use_http(monkeypatch, [token(), vehicles(CAR_A, CAR_B)])
+    assert start(monkeypatch).ok
+    cfg = store.get_config()
+    assert (cfg.vin, cfg.vins) == ("VF3B", ["VF3B", "VF3A"])
+
+
+def test_no_compatible_vehicle_raises_value_error(monkeypatch):
+    save_session(_from_json(OLD))
+    before = session_path().read_bytes()
+    start(monkeypatch, code=None)
+    use_http(monkeypatch, [token(), vehicles()])
+    with pytest.raises(ValueError):
+        setup_flow.finish_login(CODE)
+    assert session_path().read_bytes() == before  # the old session stays usable
+    assert setup_flow._pending is not None
+
+
+@pytest.mark.parametrize("answer", [resp(400, {"error": "invalid_grant"}), resp(503, "down")])
+def test_failed_finish_login_leaves_the_session_file_untouched(monkeypatch, answer):
+    save_session(_from_json(OLD))
+    before = session_path().read_bytes()
+    start(monkeypatch, code=None)
+    use_http(monkeypatch, [answer])
+    with pytest.raises((LoginRequired, Transient)):
+        setup_flow.finish_login(CODE)
+    assert session_path().read_bytes() == before
+
+
+def test_activate_otp_stores_state_resets_rejections_and_deletes_legacy_files(tmp_path, monkeypatch):
+    save_session(_from_json(OLD))
+    store.save_psa({"refresh_token": "legacy"})
+    otp_mod.otp_path().write_bytes(b"legacy")
+    seen = []
+    monkeypatch.setattr(setup_flow, "otp_activate",
+                        lambda sms, pin, previous: seen.append((sms, pin, previous)) or {"device_id": "dev", "Kiw": 2})
+    setup_flow.activate_otp("123456", "1234")
+    assert seen == [("123456", "1234", OLD["otp"])]
+    data = load_session()
+    assert data.otp == {"device_id": "dev", "Kiw": 2}
+    assert (data.otp_rejections, data.otp_retry_at) == (0, None)
+    assert not (tmp_path / "psa.json").exists() and not (tmp_path / "otp.bin").exists()
+    assert setup_flow.otp_ready()
+
+
+@pytest.mark.parametrize("error", [ConfigException("x"), OtpServerError("ConnectionError")])
+def test_failed_activate_otp_keeps_the_session_and_the_legacy_files(tmp_path, monkeypatch, error):
+    save_session(_from_json(OLD))
+    before = session_path().read_bytes()
+    store.save_psa({"refresh_token": "legacy"})
+
+    def fail(sms, pin, previous):
+        raise error
+
+    monkeypatch.setattr(setup_flow, "otp_activate", fail)
+    with pytest.raises(type(error)):
+        setup_flow.activate_otp("123456", "1234")
+    assert session_path().read_bytes() == before and (tmp_path / "psa.json").exists()
+
+
+def test_otp_ready_needs_a_session_with_an_activated_otp():
+    assert setup_flow.otp_ready() is False
+    save_session(_from_json({**OLD, "otp": None}))
+    assert setup_flow.otp_ready() is False
+    save_session(_from_json({**OLD, "otp": {}}))
+    assert setup_flow.otp_ready() is False
+    save_session(_from_json(OLD))
+    assert setup_flow.otp_ready() is True
+
+
+def test_request_sms_uses_access_token_and_raises_on_http_error(monkeypatch):
+    save_session(_from_json({**OLD, "oauth_access": None}))  # no access token: refreshed (and saved) first
+    http = use_http(monkeypatch, [token("fresh", "rotated"), resp(202)])
+    setup_flow.request_sms()
+    method, url, kw = http.calls[1]
+    assert method == "POST"
+    assert url == "https://api.groupe-psa.com/applications/cvs/v4/mobile/smsCode?client_id=old-cid"
+    assert kw["headers"] == {"x-introspect-realm": "clientsB2CPeugeot", "accept": "application/hal+json",
+                             "User-Agent": "okhttp/4.8.0", "Authorization": "Bearer fresh"}
+    assert load_session().oauth_refresh == "rotated"
+    use_http(monkeypatch, [resp(500, "nope")])
+    with pytest.raises(setup_flow.SmsRequestError, match="HTTP 500"):
+        setup_flow.request_sms()
+
+
+def test_request_sms_saves_the_rotated_token_even_when_the_sms_request_fails(monkeypatch):
+    save_session(_from_json({**OLD, "oauth_access": None}))
+    use_http(monkeypatch, [token("fresh", "rotated"), resp(500)])
+    with pytest.raises(setup_flow.SmsRequestError):
+        setup_flow.request_sms()
+    assert load_session().oauth_refresh == "rotated"
+
+
+def test_request_sms_without_session_raises(monkeypatch):
+    http = use_http(monkeypatch, [])
+    with pytest.raises(RuntimeError):
+        setup_flow.request_sms()
+    assert http.calls == []
+
+
+def test_legacy_psa_json_alone_means_not_configured(monkeypatch):
+    built = stub_build(monkeypatch)
+    store.save_psa({"refresh_token": "r", "client_id": "cid", "vehicles": [{"vin": "VF3A"}]})
+    _set_default_vin("VF3A")
+    assert setup_flow.load_gateways() is None
+    assert setup_flow.otp_ready() is False
+    assert built == []
+
+
+def test_errors_never_carry_bodies_or_credentials(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    marks = ("MARK-EMAIL", "MARK-PASS", "MARK-BODY", "MARK-SMS", "MARK-PIN", "MARK-TOKEN", "MARK-SECRET")
+    raised: list[str] = []
+
+    def expect(exc_type, fn, *args):
+        with pytest.raises(exc_type) as err:
+            fn(*args)
+        raised.append(str(err.value))
+
+    # app credentials: the brand id login answers without a token, the user info call answers garbage
+    class Apk:
+        host_brandid_prod, site_code, culture, version = "https://brandid", "site", "pt-PT", "1"
+        client_id, client_secret = "cid", "MARK-SECRET"
+
+    monkeypatch.setattr(app_decoder, "get_content_from_apk", lambda filename, country: Apk())
+    monkeypatch.setattr(app_decoder, "cert_paths", lambda: None)
+    monkeypatch.setattr(app_decoder.requests, "post", lambda *a, **kw: resp(200, {"MARK-BODY": "MARK-TOKEN"}))
+    expect(ConnectionError, app_decoder.fetch_app_credentials, "com.psa.mym.mypeugeot", "MARK-EMAIL", "MARK-PASS",
+           "PT")
+    answers = iter([resp(200, {"accessToken": "MARK-TOKEN"}), resp(500, "MARK-BODY MARK-EMAIL")])
+    monkeypatch.setattr(app_decoder.requests, "post", lambda *a, **kw: next(answers))
+    expect(ConnectionError, app_decoder.fetch_app_credentials, "com.psa.mym.mypeugeot", "MARK-EMAIL", "MARK-PASS",
+           "PT")
+    # login: the headless login fails with the credentials in its message, then the token endpoint answers garbage
+    monkeypatch.setattr(setup_flow, "fetch_app_credentials",
+                        lambda *a: AppCredentials("cid", "MARK-SECRET", "clientsB2CPeugeot", "AP", "PT", "AP-1", []))
+
+    def headless(url, email, password, scheme):
+        raise HeadlessOAuthError(f"{email} {password}", url, "<html>MARK-BODY</html>", [])
+
+    monkeypatch.setattr(setup_flow, "get_oauth_code_headless", headless)
+    result = setup_flow.start_login("com.psa.mym.mypeugeot", "MARK-EMAIL", "MARK-PASS", "PT")
+    raised.append(result.error)
+    use_http(monkeypatch, [resp(200, "MARK-BODY MARK-TOKEN")])
+    expect(Transient, setup_flow.finish_login, "MARK-TOKEN" + "x" * 26)
+    use_http(monkeypatch, [resp(400, {"error": "invalid_grant", "MARK-BODY": "MARK-TOKEN"})])
+    expect(LoginRequired, setup_flow.finish_login, "MARK-TOKEN" + "x" * 26)
+    use_http(monkeypatch, [resp(200, {"access_token": "MARK-TOKEN"}), resp(404, "MARK-BODY")])
+    expect(requests.HTTPError, setup_flow.finish_login, "MARK-TOKEN" + "x" * 26)
+    # SMS: the refresh hands out a token, the SMS endpoint fails with a body
+    save_session(_from_json({**OLD, "client_secret": "MARK-SECRET", "oauth_refresh": "MARK-TOKEN",
+                             "oauth_access": None}))
+    use_http(monkeypatch, [token("MARK-TOKEN", "MARK-TOKEN"), resp(500, "MARK-BODY")])
+    expect(setup_flow.SmsRequestError, setup_flow.request_sms)
+    # OTP: the real activation, the OTP server refusing with its answer
+    xml = '<?xml version="1.0"?><ActionSetup><err>MARK-BODY</err></ActionSetup>'
+    monkeypatch.setattr(otp_mod.requests, "get", lambda *a, **kw: type("R", (), {"text": xml})())
+    expect(ConfigException, setup_flow.activate_otp, "MARK-SMS", "MARK-PIN")
+
+    def down(*a, **kw):
+        raise requests.ConnectionError("MARK-BODY")
+
+    monkeypatch.setattr(otp_mod.requests, "get", down)
+    expect(OtpServerError, setup_flow.activate_otp, "MARK-SMS", "MARK-PIN")
+    for mark in marks:
+        assert mark not in caplog.text, mark
+        for text in raised:
+            assert mark not in text, (mark, text)
 
 
 SESSION = {"client_id": "cid", "client_secret": "cs", "realm": "clientsB2CPeugeot", "brand": "peugeot",
@@ -93,7 +354,7 @@ def _set_default_vin(vin):
     store.save_config(cfg)
 
 
-def test_load_gateways_none_without_a_usable_session(monkeypatch):
+def test_load_gateways_none_without_session_or_vin(monkeypatch):
     built = stub_build(monkeypatch)
     _set_default_vin("VF3A")
     assert setup_flow.load_gateways() is None  # no session file
@@ -178,85 +439,3 @@ def test_build_account_wires_one_clock_the_session_file_and_the_notifier(monkeyp
     account._notifier("mqtt", "x")
     assert sent == [("mqtt", "x")]
     account.stop()
-
-
-def test_request_sms_on_stored_client_refreshes_access_token_first(monkeypatch):
-    """R8: a client rebuilt from the stored dict has a refresh token but no access token (no session)."""
-    from psacc.psa.oauth import OpenIdCredentialManager
-
-    store.save_psa({"refresh_token": "stored-refresh", "client_id": "cid", "client_secret": "cs",
-                    "remote_refresh_token": None, "customer_id": "AP-1", "realm": "clientsB2CPeugeot",
-                    "country_code": "PT", "brand": None, "vehicles": []})
-    refreshes, posts = [], []
-
-    def fake_refresh(self):  # stands in for the token endpoint: never contact PSA
-        refreshes.append(self.refresh_token)
-        self._access_token = "fresh-access"
-
-    def fake_post(self, url, **kwargs):
-        posts.append((url, self.headers.get("Authorization")))
-        return MagicMock(ok=True, status_code=202)
-
-    monkeypatch.setattr(OpenIdCredentialManager, "_refresh_token", fake_refresh)
-    monkeypatch.setattr("requests.Session.post", fake_post)
-    setup_flow.request_sms()
-    assert refreshes == ["stored-refresh"]
-    assert len(posts) == 1 and "smsCode" in posts[0][0] and posts[0][1] == "Bearer fresh-access"
-
-
-def test_request_sms_without_access_token_and_failed_refresh_raises(monkeypatch):
-    from psacc.psa.oauth import OpenIdCredentialManager
-    from psacc.psa.RemoteClient import RemoteException
-
-    store.save_psa({"refresh_token": "stored-refresh", "client_id": "cid", "client_secret": "cs",
-                    "remote_refresh_token": None, "customer_id": "AP-1", "realm": "clientsB2CPeugeot",
-                    "country_code": "PT", "brand": None, "vehicles": []})
-    monkeypatch.setattr(OpenIdCredentialManager, "refresh_token_now", lambda self: False)
-    post = MagicMock()
-    monkeypatch.setattr("requests.Session.post", post)
-    with pytest.raises(RemoteException, match="no PSA access token"):
-        setup_flow.request_sms()
-    post.assert_not_called()
-
-
-STORED = {"refresh_token": "stored-refresh", "client_id": "cid", "client_secret": "cs",
-          "remote_refresh_token": "stored-remote", "customer_id": "AP-1", "realm": "clientsB2CPeugeot",
-          "country_code": "PT", "brand": None, "vehicles": []}
-
-
-@pytest.mark.parametrize("post_ok", [True, False])
-def test_request_sms_persists_rotated_tokens(monkeypatch, post_ok):
-    """PSA rotates the refresh token on refresh: the new one must be stored even if the SMS request fails."""
-    from psacc.psa.oauth import OpenIdCredentialManager
-
-    store.save_psa(STORED)
-
-    def fake_refresh(self):
-        self.refresh_token = "rotated-refresh"
-        self._access_token = "fresh-access"
-        return True
-
-    monkeypatch.setattr(OpenIdCredentialManager, "refresh_token_now", fake_refresh)
-    monkeypatch.setattr("requests.Session.post",
-                        lambda self, url, **kw: MagicMock(ok=post_ok, status_code=202 if post_ok else 500))
-    if post_ok:
-        setup_flow.request_sms()
-    else:
-        with pytest.raises(Exception):
-            setup_flow.request_sms()
-    assert store.get_psa()["refresh_token"] == "rotated-refresh"
-
-
-def test_finish_login_stores_every_car_and_backfills_history(monkeypatch):
-    setup = fake_setup(monkeypatch)
-    setup.connect.return_value.vehicles_list = [MagicMock(vin="VF3A"), MagicMock(vin="VF3B")]
-    store.add_battery_sample("x", datetime(2026, 1, 1, tzinfo=timezone.utc), 50, False)
-    with store._session() as s:  # a row recorded before multi-car
-        s.add(store.BatterySampleRow(at=datetime(2026, 1, 2, tzinfo=timezone.utc), soc=60, charging=False))
-        s.commit()
-    monkeypatch.setattr(setup_flow, "get_oauth_code_headless", MagicMock(return_value="CODE"))
-    assert setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT").ok
-    cfg = store.get_config()
-    assert (cfg.vin, cfg.vins) == ("VF3A", ["VF3A", "VF3B"])
-    since = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    assert [b.soc for b in store.battery_samples("VF3A", since)] == [60]
