@@ -23,10 +23,13 @@ function NoCarNotice() {
   const { data } = useStatus()
   const location = useLocation()
   const t = useT()
-  if (!data || data.psa_connected || data.car || location.pathname === '/definicoes') return null
+  if (!data || location.pathname === '/definicoes') return null
+  const otpOnly = data.psa_state === 'otp_required'
+  const loginNeeded = data.psa_state ? data.psa_state === 'login_required' : !data.psa_connected
+  if (!otpOnly && !(loginNeeded && !data.car)) return null
   return (
     <Alert severity="info" sx={{ mb: 2 }}>
-      {t('shell.noAccount')}{' '}
+      {t(otpOnly ? 'shell.otpRequired' : 'shell.noAccount')}{' '}
       <Link component={RouterLink} to="/definicoes" sx={{ fontWeight: 600 }}>
         {t('shell.configureInSettings')}
       </Link>

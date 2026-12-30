@@ -73,6 +73,17 @@ describe('SetupWizard', () => {
     expect(await screen.findByRole('button', { name: 'Enviar SMS' })).toBeTruthy()
   })
 
+  it('opens on the SMS/PIN step when PSA asks for OTP only', async () => {
+    mockApi({ psa_connected: false, otp_ready: true, psa_state: 'otp_required', vin: 'V1' })
+    expect(await screen.findByRole('button', { name: 'Enviar SMS' })).toBeTruthy()
+    expect(screen.queryByLabelText('Email da conta')).toBeNull()
+  })
+
+  it('still opens on login when login is required', async () => {
+    mockApi({ psa_connected: false, otp_ready: true, psa_state: 'login_required', vin: 'V1' })
+    expect(await screen.findByLabelText('Email da conta')).toBeTruthy()
+  })
+
   it('shows VIN and Refazer ligação when fully set up', async () => {
     mockApi({ psa_connected: true, otp_ready: true, vin: 'VF3TESTVIN' })
     expect(await screen.findByText('VF3TESTVIN')).toBeTruthy()

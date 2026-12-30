@@ -57,6 +57,8 @@ export interface Place {
   price_eur_kwh: number | null
 }
 
+export type PsaState = 'ok' | 'degraded' | 'login_required' | 'otp_required'
+
 export interface Status {
   car: CarSnapshot | null // null while the PSA account is not configured or awaiting first poll
   car_name: string | null // "Peugeot e-208" as the PSA account lists it
@@ -72,6 +74,7 @@ export interface Status {
   last_command: LastCommand | null
   mqtt_connected: boolean
   psa_connected: boolean
+  psa_state?: PsaState
   updated_at: string
 }
 

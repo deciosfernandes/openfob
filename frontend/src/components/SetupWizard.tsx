@@ -12,12 +12,13 @@ import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { apiGet, apiSend } from '../api'
+import { apiGet, apiSend, type PsaState } from '../api'
 import { useT, type MessageKey, type TFunction } from '../i18n'
 
 interface SetupState {
   psa_connected: boolean
   otp_ready: boolean
+  psa_state?: PsaState
   vin: string | null
 }
 interface LoginResult {
@@ -118,9 +119,10 @@ export function SetupWizard() {
     },
   })
 
-  const done = state.data?.psa_connected && state.data.otp_ready && !reconfigure
+  const otpOnly = state.data?.psa_state === 'otp_required'
+  const done = state.data?.psa_connected && state.data.otp_ready && !otpOnly && !reconfigure
   // Already logged in but OTP missing (e.g. after a reload): resume at the SMS/PIN step
-  const step = chosen ?? (state.data?.psa_connected && !state.data.otp_ready ? 3 : 1)
+  const step = chosen ?? (otpOnly || (state.data?.psa_connected && !state.data.otp_ready) ? 3 : 1)
   const loginFailed = login.data && !login.data.ok && !login.data.manual_url ? (login.data.error ?? t('setup.loginFailed')) : null
   const safeUrl = manualUrl?.startsWith('https://') ? manualUrl : null
   const formOk = form.email.trim() !== '' && form.password !== ''
