@@ -40,25 +40,25 @@ const errorText = (e: unknown, t: TFunction) => (e instanceof Error ? e.message 
 
 function Err({ message }: { message: string | null }) {
   return message ? (
-    <Alert severity="error" sx={{ mt: 1.5 }}>
+    <Alert severity="error" sx={{ my: 1.5 }}>
       {message}
     </Alert>
   ) : null
 }
 
 /** One wizard step: fields in one column on phones, two from md up; actions below. */
-function StepForm({ onSubmit, cols = 2, actions, children }: { onSubmit: () => void; cols?: 1 | 2; actions: ReactNode; children: ReactNode }) {
+function StepForm({ onSubmit, cols = 2, autoComplete = 'off', actions, children }: { onSubmit: () => void; cols?: 1 | 2; autoComplete?: 'on' | 'off'; actions: ReactNode; children: ReactNode }) {
   return (
     <Box
       component="form"
-      autoComplete="off"
+      autoComplete={autoComplete}
       noValidate
       onSubmit={(e: FormEvent) => {
         e.preventDefault()
         onSubmit()
       }}
     >
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: cols === 2 ? '1fr 1fr' : '1fr' }, maxWidth: cols === 2 ? 720 : 480 }}>{children}</Box>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: cols === 2 ? '1fr 1fr' : '1fr' }, }}>{children}</Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 2.5 }}>
         {actions}
       </Stack>
@@ -155,8 +155,8 @@ export function SetupWizard() {
   }
 
   return (
-    <Box>
-      <Stepper activeStep={step - 1} alternativeLabel sx={{ mb: 3, maxWidth: 560 }}>
+    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+      <Stepper activeStep={step - 1} alternativeLabel sx={{ mb: 3 }}>
         {STEPS.map((key, i) => (
           <Step key={key} completed={step > i + 1 && !(i === 1 && !safeUrl)}>
             <StepLabel optional={i === 1 ? <Typography variant="caption">{t('setup.ifNeeded')}</Typography> : undefined}>{t(key)}</StepLabel>
@@ -166,6 +166,7 @@ export function SetupWizard() {
 
       {step === 1 && (
         <StepForm
+          autoComplete="on"
           onSubmit={() => formOk && !login.isPending && login.mutate()}
           actions={
             <>
@@ -191,8 +192,8 @@ export function SetupWizard() {
             value={form.country}
             onChange={(e) => setForm({ ...form, country: e.target.value.toUpperCase() })}
           />
-          <TextField label={t('setup.email')} type="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <TextField label={t('setup.password')} type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <TextField label={t('setup.email')} type="email" name="username" autoComplete="username" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <TextField label={t('setup.password')} type="password" name="password" autoComplete="current-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         </StepForm>
       )}
       {step === 1 && <Err message={login.isError ? errorText(login.error, t) : loginFailed} />}
@@ -210,15 +211,22 @@ export function SetupWizard() {
             </>
           }
         >
-          <Typography variant="body2">
-            {t('setup.manual.before', { note: note ? ` (${note})` : '' })}{' '}
-            {safeUrl && (
-              <Link href={safeUrl} target="_blank" rel="noopener noreferrer" sx={{ fontWeight: 600 }}>
-                {t('setup.manual.link')}
-              </Link>
-            )}{' '}
-            {t('setup.manual.after')}
-          </Typography>
+          <Box>
+            <Alert severity="info">{t('setup.manual.before', { note: note ? ` (${note})` : '' })}</Alert>
+            <Typography component="ol" variant="body2" sx={{ pl: 2.5, mt: 1.5, mb: 0, '& li': { mb: 0.75 } }}>
+              <li>
+                {safeUrl && (
+                  <Link href={safeUrl} target="_blank" rel="noopener noreferrer" sx={{ fontWeight: 600 }}>
+                    {t('setup.manual.link')}
+                  </Link>
+                )}{' '}
+                {t('setup.manual.s1')}
+              </li>
+              <li>{t('setup.manual.s2')}</li>
+              <li>{t('setup.manual.s3')}</li>
+              <li>{t('setup.manual.s4')}</li>
+            </Typography>
+          </Box>
           <TextField
             label={t('setup.code')}
             helperText={t('setup.code.help')}
