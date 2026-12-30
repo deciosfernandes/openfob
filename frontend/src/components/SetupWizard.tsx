@@ -1,4 +1,5 @@
 import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined'
+import { oauthCode } from '../lib/oauthCode'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -99,7 +100,7 @@ export function SetupWizard() {
     },
   })
   const sendCode = useMutation({
-    mutationFn: () => apiSend('POST', '/api/setup/code', { code: code.trim() }),
+    mutationFn: () => apiSend('POST', '/api/setup/code', { code: oauthCode(code) }),
     onSuccess: () => {
       setCode('')
       setStep(3)
@@ -218,7 +219,13 @@ export function SetupWizard() {
             )}{' '}
             {t('setup.manual.after')}
           </Typography>
-          <TextField label={t('setup.code')} autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} />
+          <TextField
+            label={t('setup.code')}
+            helperText={t('setup.code.help')}
+            autoComplete="off"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+          />
         </StepForm>
       )}
       {step === 2 && <Err message={sendCode.isError ? errorText(sendCode.error, t) : null} />}

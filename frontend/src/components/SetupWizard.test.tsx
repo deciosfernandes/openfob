@@ -35,7 +35,7 @@ describe('SetupWizard', () => {
     expect(link.getAttribute('href')).toBe('https://idp.example/auth?x=1')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
     expect(link.getAttribute('target')).toBe('_blank')
-    expect(screen.getByLabelText('Código')).toBeTruthy()
+    expect(screen.getByLabelText('Endereço mymap://… ou código')).toBeTruthy()
   })
 
   it('posts the app package name, not the label', async () => {
@@ -55,7 +55,7 @@ describe('SetupWizard', () => {
     fireEvent.change(await screen.findByLabelText('Email da conta'), { target: { value: 'a@b.pt' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe da conta'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByRole('button', { name: 'Iniciar sessão' }))
-    await screen.findByLabelText('Código')
+    await screen.findByLabelText('Endereço mymap://… ou código')
     expect(screen.queryByRole('link')).toBeNull()
   })
 
@@ -65,7 +65,7 @@ describe('SetupWizard', () => {
     fireEvent.change(screen.getByLabelText('Palavra-passe da conta'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByRole('button', { name: 'Iniciar sessão' }))
     expect((await screen.findByRole('alert')).textContent).toContain('credenciais inválidas')
-    expect(screen.queryByLabelText('Código')).toBeNull()
+    expect(screen.queryByLabelText('Endereço mymap://… ou código')).toBeNull()
   })
 
   it('resumes at SMS/PIN when connected without OTP', async () => {
