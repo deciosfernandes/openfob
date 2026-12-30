@@ -258,6 +258,10 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "setup.headless_failed": {"pt": "login automático falhou ({error})", "en": "automatic login failed ({error})"},
     "setup.sms_failed": {"pt": "Não foi possível pedir o SMS ({error})", "en": "Could not request the SMS ({error})"},
     "setup.otp_failed": {"pt": "Não foi possível ativar o OTP ({error})", "en": "Could not activate the OTP ({error})"},
+    "setup.psa_unreachable": {
+        "pt": "Não foi possível contactar a PSA. Tente novamente dentro de alguns minutos.",
+        "en": "Could not reach PSA. Try again in a few minutes.",
+    },
     "setup.otp_unreachable": {
         "pt": "Servidor OTP indisponível; tente mais tarde ({error})",
         "en": "OTP server unavailable; try again later ({error})",

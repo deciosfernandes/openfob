@@ -97,6 +97,8 @@ class Account:
         self._inbox: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._stopped = threading.Event()
+        self.stopping = threading.Event()  # stop() was called: no new PSA request, no alert
+        self.abandoned = threading.Event()  # the owner outlived stop()'s wait: it must never save again
         self._gate = threading.Lock()  # start, call's enqueue and the shutdown drain
         self._subscribers_lock = threading.Lock()
         self._subscribers: dict[str, tuple[Callable[[CarSnapshot], None], ...]] = {}
@@ -135,15 +137,25 @@ class Account:
             self._thread.start()
             self._inbox.put((self._maybe_connect, None))
 
-    def stop(self, timeout: float = 5) -> None:
-        """Terminal: pending and later calls get AccountBusy."""
+    def stop(self, timeout: float = 5) -> bool:
+        """Terminal: pending and later calls get AccountBusy. Sets ``stopping`` first (the wiring then refuses new
+        requests and the health checks go quiet), asks the owner to end and waits up to ``timeout``. An owner still
+        alive after the wait is marked ``abandoned`` (the wiring then never saves the session file for it again).
+        True when the owner thread has ended (or never started)."""
+        self.stopping.set()
         self._stopped.set()
         thread = self._thread
         if thread is None:
-            return
+            return True
         self._inbox.put(_STOP)
-        if thread is not threading.current_thread():
-            thread.join(timeout)
+        if thread is threading.current_thread():
+            return False
+        thread.join(timeout)
+        if thread.is_alive():
+            self.abandoned.set()
+            logger.error("PSA account owner outlived its stop (%ss): abandoned, it can no longer save", timeout)
+            return False
+        return True
 
     def call(self, fn: Callable[[], T], timeout: float = CALL_TIMEOUT_S) -> T:
         """Run ``fn`` on the owner thread and return its result (or raise its exception); inline when already on it.
@@ -248,6 +260,8 @@ class Account:
 
     def _health(self, now: datetime) -> None:
         """Honest alerts, once per episode, and an hourly heartbeat. No I/O besides the notifier call."""
+        if self.stopping.is_set():  # a stopping account's failures are its own shutdown, not news
+            return
         state = self._session.state
         mqtt_up = self._mqtt.connected()
         self._check_auth(state)

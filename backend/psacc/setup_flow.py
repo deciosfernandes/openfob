@@ -18,7 +18,7 @@ from psacc.psa.mqtt import MqttLink
 from psacc.psa.otp.otp import ConfigException, generate_code, otp_path
 from psacc.psa.otp.otp import activate as otp_activate
 from psacc.psa.rest import PsaRest
-from psacc.psa.session import SCOPE, Http, Session, SessionData, load_session, save_session, utcnow
+from psacc.psa.session import SCOPE, Http, Session, SessionData, Transient, load_session, save_session, utcnow
 from psacc.psa.setup.app_decoder import AppCredentials, fetch_app_credentials
 from psacc.psa.setup.headless_oauth import get_oauth_code_headless
 from psacc.utils import TIMEOUT_IN_S
@@ -97,7 +97,9 @@ def start_login(app_name: str, email: str, password: str, country: str) -> Login
         finish_login(code)
     except Exception as ex:  # messages may embed page/response bodies or credentials: keep only the type
         logger.warning("headless oauth failed: %s", type(ex).__name__)
-        return LoginResult(ok=False, manual_url=auth_url, error=t("setup.headless_failed", error=type(ex).__name__))
+        error = (t("setup.psa_unreachable") if isinstance(ex, Transient)
+                 else t("setup.headless_failed", error=type(ex).__name__))
+        return LoginResult(ok=False, manual_url=auth_url, error=error)
     return LoginResult(ok=True)
 
 
@@ -156,10 +158,14 @@ def request_sms() -> None:
     http = _http()
     session = _stored_session(http)
     data = session.data
-    headers = {"x-introspect-realm": data.realm, "accept": "application/hal+json", "User-Agent": "okhttp/4.8.0",
-               "Authorization": f"Bearer {session.access_token()}"}
-    res = http("POST", SMS_URL + data.client_id, headers=headers, timeout=TIMEOUT_IN_S)
-    logger.info("SMS code request: HTTP %s", res.status_code)
+    for attempt in range(2):
+        headers = {"x-introspect-realm": data.realm, "accept": "application/hal+json",
+                   "User-Agent": "okhttp/4.8.0", "Authorization": f"Bearer {session.access_token()}"}
+        res = http("POST", SMS_URL + data.client_id, headers=headers, timeout=TIMEOUT_IN_S)
+        logger.info("SMS code request: HTTP %s", res.status_code)
+        if res.status_code != requests.codes.unauthorized or attempt:
+            break
+        session.invalidate_access()  # like PsaRest.get: refresh the access token once and retry
     if not res.ok:
         logger.error("SMS code request failed: HTTP %s", res.status_code)  # never the body
         raise SmsRequestError(f"SMS request failed: HTTP {res.status_code}")
@@ -198,10 +204,25 @@ def _car_vins(data: SessionData) -> list[str]:
 
 def build_account(data: SessionData, notifier: Notifier | None = None) -> Account:
     """The started account owner for a stored session: one HTTP session, one clock, one MQTT link."""
-    http = requests.Session().request
+    real_http = _http()
     clock = utcnow  # the same clock for the session and the account
-    session = Session(data, http, clock=clock, save=save_session, otp_code=generate_code)
     account: Account | None = None
+    warned = []
+
+    def http(method: str, url: str, **kw) -> requests.Response:
+        if account.stopping.is_set():  # nothing new goes out once stop() was asked; an in-flight one may finish
+            raise requests.ConnectionError("account stopped")
+        return real_http(method, url, **kw)
+
+    def save(d: SessionData) -> None:
+        if account.abandoned.is_set():  # an owner that outlived stop() never writes the session file again
+            if not warned:
+                warned.append(True)
+                logger.warning("PSA account abandoned after stop: its session save is dropped")
+            return
+        save_session(d)
+
+    session = Session(data, http, clock=clock, save=save, otp_code=generate_code)
     link = MqttLink(lambda: account.on_mqtt_connect(), lambda rc: account.on_mqtt_disconnect(rc),
                     lambda topic, payload: account.on_mqtt_message(topic, payload))  # paho calls them after start()
     account = Account(session, PsaRest(session, http), link, clock=clock, notifier=notifier)

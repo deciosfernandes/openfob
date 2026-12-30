@@ -289,6 +289,16 @@ def test_errors_never_carry_bodies_or_credentials(monkeypatch, caplog):
     monkeypatch.setattr(app_decoder.requests, "post", lambda *a, **kw: next(answers))
     expect(ConnectionError, app_decoder.fetch_app_credentials, "com.psa.mym.mypeugeot", "MARK-EMAIL", "MARK-PASS",
            "PT")
+    email, password = "MARK-" + "EMAIL", "MARK-" + "PASS"  # built, so a logged traceback's source lines lack them
+
+    def leaky(*a, **kw):  # what requests raises: the URL, with the credentials in its query
+        raise requests.ConnectionError(f"https://brandid/GetAccessToken?jsonRequest={email} {password}")
+
+    monkeypatch.setattr(app_decoder.requests, "post", leaky)
+    with pytest.raises(ConnectionError) as err:
+        app_decoder.fetch_app_credentials("com.psa.mym.mypeugeot", email, password, "PT")
+    raised.append(str(err.value))
+    logging.getLogger("leak-check").error("raised", exc_info=err.value)  # as a caller logging the traceback would
     # login: the headless login fails with the credentials in its message, then the token endpoint answers garbage
     monkeypatch.setattr(setup_flow, "fetch_app_credentials",
                         lambda *a: AppCredentials("cid", "MARK-SECRET", "clientsB2CPeugeot", "AP", "PT", "AP-1", []))
@@ -425,7 +435,6 @@ def test_load_gateways_skips_stored_vins_the_session_does_not_list(monkeypatch):
 
 def test_build_account_wires_one_clock_the_session_file_and_the_notifier(monkeypatch):
     from psacc.psa.otp.otp import generate_code
-    from psacc.psa.session import save_session as real_save
 
     monkeypatch.setattr(Account, "start", lambda self: None)  # no owner thread, no I/O
     sent = []
@@ -434,8 +443,96 @@ def test_build_account_wires_one_clock_the_session_file_and_the_notifier(monkeyp
     session = account._session
     assert session.data is data
     assert session._clock is account._clock
-    assert session._save is real_save and session._otp_code is generate_code
+    assert session._otp_code is generate_code
     assert account._rest.session is session and account._rest.http is session._http
+    session._save(data)  # the save wrapper writes the session file while the account is not abandoned
+    assert load_session() == data
     account._notifier("mqtt", "x")
     assert sent == [("mqtt", "x")]
     account.stop()
+
+
+def test_stopped_account_sends_nothing_and_an_abandoned_one_never_saves(monkeypatch, caplog):
+    monkeypatch.setattr(Account, "start", lambda self: None)
+    http = FakeHttp([resp(200, {})])
+    monkeypatch.setattr(setup_flow, "_http", lambda: http)
+    data = _from_json(SESSION)
+    account = setup_flow.build_account(data)
+    session = account._session
+    session._http("GET", "https://x")
+    assert len(http.calls) == 1
+    account.stop()
+    with pytest.raises(requests.ConnectionError):
+        session._http("GET", "https://x")
+    assert len(http.calls) == 1  # nothing sent once stopping
+    data.oauth_refresh = "in-flight"
+    session._save(data)  # a job that finishes within the join still saves
+    assert load_session().oauth_refresh == "in-flight"
+    account.abandoned.set()
+    before = session_path().read_bytes()
+    data.oauth_refresh = "stale"
+    session._save(data)
+    session._save(data)
+    assert session_path().read_bytes() == before
+    assert sum("abandoned" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING) == 1
+
+
+def test_in_flight_refresh_that_ends_within_the_join_is_still_saved(monkeypatch):
+    import threading
+
+    from psacc.psa.constants import realm_info
+    from psacc.psa.session import utcnow
+    from tests.psa_fakes import FakeMqtt, HandlerHttp
+
+    entered, release = threading.Event(), threading.Event()
+    oauth_url = realm_info["clientsB2CPeugeot"]["oauth_url"]
+
+    def handler(method, url, kw):
+        assert url == oauth_url, url
+        entered.set()
+        release.wait(5)
+        return token("a2", "r2")
+
+    monkeypatch.setattr(setup_flow, "_http", lambda: HandlerHttp(handler))
+    monkeypatch.setattr(setup_flow, "MqttLink", FakeMqtt)
+    now = utcnow()
+    data = _from_json({**SESSION, "oauth_access": "a1", "remote_access": "ra", "remote_refresh": "rr"})
+    data.oauth_expires_at, data.remote_at = now.replace(year=now.year + 1), now  # nothing due at start
+    save_session(data)
+    account = setup_flow.build_account(load_session())
+    session = account._session
+
+    def refresh():
+        session.invalidate_access()
+        return session.access_token()
+
+    caller = threading.Thread(target=account.call, args=(refresh,), kwargs={"timeout": 10})
+    caller.start()
+    assert entered.wait(5)
+    result = []
+    stopper = threading.Thread(target=lambda: result.append(account.stop(timeout=5)))
+    stopper.start()
+    threading.Timer(0.2, release.set).start()
+    stopper.join(10)
+    caller.join(10)
+    assert result == [True]
+    assert load_session().oauth_refresh == "r2"
+
+
+def test_request_sms_refreshes_once_on_401(monkeypatch):
+    save_session(_from_json(OLD))  # stored access token "old-acc", no expiry: used as it is
+    http = use_http(monkeypatch, [resp(401), token("fresh", "rotated"), resp(202)])
+    setup_flow.request_sms()
+    assert [c[2]["headers"]["Authorization"] for c in http.calls if c[1].startswith(setup_flow.SMS_URL)] == \
+        ["Bearer old-acc", "Bearer fresh"]
+    assert load_session().oauth_refresh == "rotated"
+    use_http(monkeypatch, [resp(401), token("fresh2", "rotated2"), resp(401)])
+    with pytest.raises(setup_flow.SmsRequestError, match="HTTP 401"):
+        setup_flow.request_sms()
+
+
+def test_headless_login_with_psa_unreachable_says_so(monkeypatch):
+    use_http(monkeypatch, [resp(503, "down")])
+    result = start(monkeypatch)
+    assert result.ok is False and result.manual_url
+    assert result.error == "Não foi possível contactar a PSA. Tente novamente dentro de alguns minutos."

@@ -262,6 +262,15 @@ def test_no_notifier_still_runs():
     env.tick(7 * H)
 
 
+def test_no_alert_once_the_account_is_stopping():
+    env = Env()
+    env.account.stop()  # never started: only marks it stopping
+    env.session.state = "login_required"
+    env.mqtt_up = False
+    env.tick(24 * 3600)
+    assert env.sent == []
+
+
 def test_new_texts_exist_in_pt_and_en():
     for key in ("alert.psa_otp", "alert.psa_restored", "alert.no_data", "notif.no_data.label",
                 "notif.no_data.description"):

@@ -419,6 +419,34 @@ def test_call_after_stop_raises_account_busy(make):
     assert env.mqtt.stopped is True
 
 
+def test_stop_returns_true_when_the_owner_ends_within_the_join(make):
+    env = make()
+    assert env.account.stop() is True
+    assert env.account.stopping.is_set() and not env.account.abandoned.is_set()
+    assert env.account.stop() is True  # idempotent
+
+
+def test_stop_returns_false_and_abandons_an_owner_that_outlives_the_join(make, caplog):
+    env = make()
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked():
+        entered.set()
+        release.wait(5)
+
+    caller = threading.Thread(target=env.account.call, args=(blocked,), kwargs={"timeout": 10})
+    caller.start()
+    try:
+        assert entered.wait(5)
+        assert env.account.stop(timeout=0.05) is False
+        assert env.account.stopping.is_set() and env.account.abandoned.is_set()
+        assert any(r.levelno == logging.ERROR and "outlived" in r.getMessage() for r in caplog.records)
+    finally:
+        release.set()
+        caller.join(5)
+    assert env.account.stop() is True  # the owner ended once its job returned
+
+
 def test_call_before_start_raises_account_busy():
     account = Account(None, None, None)
     with pytest.raises(AccountBusy):

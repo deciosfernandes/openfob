@@ -468,7 +468,7 @@ def test_setup_endpoints_stop_then_restart_the_runtime(logged, monkeypatch, fail
 
     save_session(make_session_data())
     order = []
-    monkeypatch.setattr(setup_api, "stop_car", lambda app: order.append("stop"))
+    monkeypatch.setattr(setup_api, "stop_car", lambda app, timeout=5: order.append(("stop", timeout)))
     monkeypatch.setattr(setup_api, "start_car", lambda app: order.append("start"))
 
     def step(name, result=None):
@@ -496,7 +496,75 @@ def test_setup_endpoints_stop_then_restart_the_runtime(logged, monkeypatch, fail
         else:
             r = logged.post(path, json=body)
             assert (r.status_code >= 400) is fails, path
-        assert order == ["stop", name, "start"], path
+        assert order == [("stop", 25), name, "start"], path  # waits past the longest PSA request
+
+
+class StubAccount:
+    def __init__(self):
+        self.timeouts = []
+
+    def stop(self, timeout=5):
+        self.timeouts.append(timeout)
+        return True
+
+
+class AccountGateway(FakeGateway):
+    def __init__(self):
+        super().__init__()
+        self.account = StubAccount()
+
+
+def test_rebuild_waits_longer_for_the_old_account_than_app_shutdown(monkeypatch):
+    from psacc.api import start_car
+
+    built = []
+    with make_client(gateway_factory=lambda: built.append(AccountGateway()) or built[-1]) as c:
+        start_car(c.app)
+    assert built[0].account.timeouts == [25]  # replaced by start_car
+    assert built[1].account.timeouts == [5]  # stopped by the app shutdown
+
+
+def test_start_car_after_app_shutdown_builds_nothing():
+    from psacc.api import start_car
+
+    calls = []
+    c = make_client(gateway_factory=lambda: calls.append(1) or FakeGateway())
+    with c:
+        pass
+    start_car(c.app)  # a setup step's finally running after the shutdown
+    assert calls == [1] and c.app.state.cars == {}
+
+
+@pytest.mark.parametrize("path, step, body", [
+    ("/api/setup/code", "finish_login", {"code": "x"}),
+    ("/api/setup/sms", "request_sms", None),
+])
+def test_setup_step_with_psa_unreachable_answers_502(logged, monkeypatch, path, step, body):
+    from psacc import setup_flow
+    from psacc.psa.session import Transient, save_session
+    from tests.psa_fakes import make_session_data
+
+    save_session(make_session_data())
+
+    def fail(*args):
+        raise Transient("PSA code token failed: HTTPError", datetime.now(timezone.utc))
+
+    monkeypatch.setattr(setup_flow, step, fail)
+    r = logged.post(path, json=body)
+    assert r.status_code == 502
+    assert r.json()["detail"] == "Não foi possível contactar a PSA. Tente novamente dentro de alguns minutos."
+
+
+def test_setup_code_rejected_keeps_the_login_failed_answer(logged, monkeypatch):
+    from psacc import setup_flow
+    from psacc.psa.session import LoginRequired
+
+    def fail(code):
+        raise LoginRequired("PSA rejected the code token: invalid_grant")
+
+    monkeypatch.setattr(setup_flow, "finish_login", fail)
+    r = logged.post("/api/setup/code", json={"code": "x"})
+    assert (r.status_code, r.json()["detail"]) == (400, "Não foi possível concluir o login (LoginRequired)")
 
 
 def test_setup_sms_without_session_is_503_and_keeps_the_runtime(logged, monkeypatch):

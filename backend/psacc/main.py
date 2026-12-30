@@ -91,6 +91,7 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
         try:
             yield
         finally:
+            app.state.closing = True  # a setup step still running must not rebuild the runtime afterwards
             stop_car(app)
             notifier.stop()
 

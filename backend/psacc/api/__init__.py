@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 VIN_HEADER = "X-PSACC-VIN"
 
+STOP_TIMEOUT_S = 5  # app shutdown: wait this long for an account's owner thread
+SWAP_STOP_TIMEOUT_S = 25  # before a setup step or a rebuild: longer than the longest PSA request (20 s)
+
 # one gateway (a single car) or vin -> gateway (every car of the account); None: no PSA account
 GatewayFactory = Callable[[], CarGateway | Mapping[str, CarGateway] | None]
 
@@ -151,23 +154,24 @@ def _car_name(gateway: CarGateway) -> str:
         return gateway.vin
 
 
-def _close_gateways(gateways: list[CarGateway]) -> None:
-    """Stops each distinct PSA account once (the cars share it); gateways without one (fakes) are skipped."""
+def _close_gateways(gateways: list[CarGateway], timeout: float = STOP_TIMEOUT_S) -> None:
+    """Stops each distinct PSA account once (the cars share it), waiting up to ``timeout`` for its owner thread;
+    gateways without one (fakes) are skipped."""
     accounts = {id(a): a for g in gateways if (a := getattr(g, "account", None)) is not None}
     for account in accounts.values():
         try:
-            account.stop()  # the owner thread and MQTT of a replaced account must not keep running
+            account.stop(timeout)  # the owner thread and MQTT of a replaced account must not keep running
         except Exception as exc:
             logger.warning("could not stop the PSA account: %s", type(exc).__name__)
 
 
-def _shutdown(runtimes: list[CarRuntime]) -> None:
+def _shutdown(runtimes: list[CarRuntime], timeout: float = STOP_TIMEOUT_S) -> None:
     """Terminal: a stopped poller and a closed engine never act again, even if a poll was still in flight."""
     for rt in runtimes:
         rt.poller.stop()
     for rt in runtimes:
         rt.engine.close()
-    _close_gateways([rt.gateway for rt in runtimes])
+    _close_gateways([rt.gateway for rt in runtimes], timeout)
 
 
 def _install(state, cars: dict[str, CarRuntime]) -> list[CarRuntime]:
@@ -182,10 +186,10 @@ def _install(state, cars: dict[str, CarRuntime]) -> list[CarRuntime]:
     return old
 
 
-def stop_car(app: FastAPI) -> None:
+def stop_car(app: FastAPI, timeout: float = STOP_TIMEOUT_S) -> None:
     state = app.state
     with state.car_lock:
-        _shutdown(_install(state, {}))
+        _shutdown(_install(state, {}), timeout)
 
 
 def _listed(loaded: CarGateway | Mapping[str, CarGateway] | None) -> list[CarGateway]:
@@ -204,7 +208,9 @@ def start_car(app: FastAPI) -> None:
     """
     state = app.state
     with state.car_lock:
-        _shutdown(_install(state, {}))
+        if state.closing:  # the app shut down (a setup step's late finally): build nothing
+            return
+        _shutdown(_install(state, {}), SWAP_STOP_TIMEOUT_S)
         loaded = None
         cars: dict[str, CarRuntime] = {}
         try:
@@ -235,6 +241,7 @@ def init_state(app: FastAPI, gateway_factory: GatewayFactory, notifier) -> None:
     app.state.gateway_factory = gateway_factory
     app.state.notifier = notifier
     app.state.car_lock = threading.Lock()
+    app.state.closing = False  # set by the app shutdown: start_car builds nothing any more
     app.state.cars = {}
     app.state.default_vin = None
     app.state.gateway = app.state.engine = app.state.poller = None

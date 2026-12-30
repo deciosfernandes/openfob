@@ -13,8 +13,8 @@ from ..i18n import Currency, DateFormat, Language, Units, t
 from ..notify import NOTIFICATION_KEYS, NOTIFICATION_TYPES, notification_settings
 from ..psa.constants import BRAND
 from ..psa.otp.otp import OtpServerError
-from ..psa.session import load_session
-from . import no_psa, selected_vin, start_car, stop_car
+from ..psa.session import Transient, load_session
+from . import SWAP_STOP_TIMEOUT_S, no_psa, selected_vin, start_car, stop_car
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ def _runtime_stopped(app):
     """No account owner runs while a setup step talks to PSA or writes the session file (one holder of the
     rotating tokens); the runtime is rebuilt from the session file afterwards, also when the step failed."""
     with _setup_lock:
-        stop_car(app)
+        stop_car(app, timeout=SWAP_STOP_TIMEOUT_S)  # an abandoned owner can neither send nor save: go on
         try:
             yield
         finally:
@@ -113,6 +113,9 @@ def setup_code(body: CodeIn, request: Request) -> dict:
             setup_flow.finish_login(body.code)
         except RuntimeError:
             raise HTTPException(409, t("setup.no_login")) from None
+        except Transient:
+            logger.warning("finish_login failed: Transient")
+            raise HTTPException(502, t("setup.psa_unreachable")) from None
         except Exception as exc:
             logger.warning("finish_login failed: %s", type(exc).__name__)  # message may embed response bodies
             raise HTTPException(400, t("setup.login_failed", error=type(exc).__name__)) from None
@@ -126,6 +129,9 @@ def setup_sms(request: Request) -> dict:
     with _runtime_stopped(request.app):
         try:
             setup_flow.request_sms()
+        except Transient:
+            logger.warning("request_sms failed: Transient")
+            raise HTTPException(502, t("setup.psa_unreachable")) from None
         except Exception as exc:
             logger.warning("request_sms failed: %s", type(exc).__name__)
             raise HTTPException(502, t("setup.sms_failed", error=type(exc).__name__)) from None
