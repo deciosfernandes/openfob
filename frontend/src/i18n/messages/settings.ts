@@ -75,7 +75,7 @@ export const pt = {
   'setup.manual.before': 'O login automático não foi possível{note}.',
   'setup.manual.link': 'Abrir a página de login da PSA',
   'setup.manual.after':
-    'num novo separador e, antes de iniciar sessão, abra aí as ferramentas do programador (F12), separador Consola. Inicie sessão e aceite as permissões: a página fica parada, o que é normal, e na consola aparece uma linha com um endereço começado por mymap://oauth2redirect/…?code=…',
+    'num novo separador e, antes de iniciar sessão, abra aí as ferramentas do programador (F12), separador Rede (Network), e ligue "Preservar registo" (Preserve log). Inicie sessão e clique no último botão (Continuar): a página fica parada, o que é normal. Na lista da Rede, clique no pedido "authorize" e, em Cabeçalhos de resposta (Response Headers), copie o valor de Location, que começa por mymap://oauth2redirect/…?code=…',
   'setup.code': 'Endereço mymap://… ou código',
   'setup.code.help': 'Cole o endereço mymap:// completo, ou só os 36 caracteres a seguir a code=. O código serve uma vez e expira em poucos minutos.',
   'setup.sendSms': 'Enviar SMS',
@@ -177,7 +177,7 @@ export const en: Dict<typeof pt> = {
   'setup.manual.before': 'Automatic login was not possible{note}.',
   'setup.manual.link': 'Open the PSA login page',
   'setup.manual.after':
-    'in a new tab and, before signing in, open the developer tools there (F12), Console tab. Sign in and accept the permissions: the page stays stuck, which is normal, and the console shows a line with an address starting with mymap://oauth2redirect/…?code=…',
+    'in a new tab and, before signing in, open the developer tools there (F12), Network tab, and turn on "Preserve log". Sign in and click the last button (Continue): the page stays stuck, which is normal. In the Network list, click the "authorize" request and, under Response Headers, copy the value of Location, which starts with mymap://oauth2redirect/…?code=…',
   'setup.code': 'mymap://… address or code',
   'setup.code.help': 'Paste the whole mymap:// address, or only the 36 characters after code=. The code works once and expires in a few minutes.',
   'setup.sendSms': 'Send SMS',
