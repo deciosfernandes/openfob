@@ -202,8 +202,9 @@ def _car_vins(data: SessionData) -> list[str]:
     return cfg.vins
 
 
-def build_account(data: SessionData, notifier: Notifier | None = None) -> Account:
-    """The started account owner for a stored session: one HTTP session, one clock, one MQTT link."""
+def build_account(data: SessionData, notifier: Notifier | None = None, auth_episode: str | None = None) -> Account:
+    """The started account owner for a stored session: one HTTP session, one clock, one MQTT link; it starts from
+    ``auth_episode``, the auth state the account it replaces had last alerted."""
     real_http = _http()
     clock = utcnow  # the same clock for the session and the account
     account: Account | None = None
@@ -225,12 +226,14 @@ def build_account(data: SessionData, notifier: Notifier | None = None) -> Accoun
     session = Session(data, http, clock=clock, save=save, otp_code=generate_code)
     link = MqttLink(lambda: account.on_mqtt_connect(), lambda rc: account.on_mqtt_disconnect(rc),
                     lambda topic, payload: account.on_mqtt_message(topic, payload))  # paho calls them after start()
-    account = Account(session, PsaRest(session, http), link, clock=clock, notifier=notifier)
+    account = Account(session, PsaRest(session, http), link, clock=clock, notifier=notifier,
+                      auth_episode=auth_episode)
     account.start()
     return account
 
 
-def load_gateways(notifier: Notifier | None = None) -> dict[str, PsaGateway] | None:
+def load_gateways(notifier: Notifier | None = None,
+                  auth_episode: str | None = None) -> dict[str, PsaGateway] | None:
     """One gateway per car of the account, sharing one account owner (default car first); None without a usable
     session (no file, no refresh token, no car), without a default car, or when none of the stored cars is in the
     session."""
@@ -241,7 +244,7 @@ def load_gateways(notifier: Notifier | None = None) -> dict[str, PsaGateway] | N
     vins = [vin for vin in _car_vins(data) if vin in listed]  # a stored car the session does not list: no gateway
     if not vins:
         return None
-    account = build_account(data, notifier)
+    account = build_account(data, notifier, auth_episode)
     try:
         return {vin: PsaGateway(account, vin) for vin in vins}
     except BaseException:

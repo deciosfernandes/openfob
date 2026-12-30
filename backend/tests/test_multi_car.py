@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from psacc import api, settings, store
+from psacc import api, settings, setup_flow, store
 from psacc.api import CarNotifier
 from psacc.fake_gateway import FakeGateway, default_snapshot
 from psacc.gateway import PsaGateway
@@ -239,8 +239,9 @@ def test_fake_mode_has_two_cars(monkeypatch):
 class StopCountingAccount:
     """The account two PsaGateways share: reads answer at once, stop() is counted."""
 
-    def __init__(self):
+    def __init__(self, auth_episode=None):
         self.stops = 0
+        self.auth_episode = auth_episode
 
     def read(self, vin, wake=False):
         return default_snapshot(vin)
@@ -305,3 +306,23 @@ def test_previous_account_is_stopped_before_the_factory_builds_the_next():
     with TestClient(create_app("sqlite://", factory), headers={CSRF_HEADER: "1"}) as c:
         api.start_car(c.app)
         assert previous_stopped == [True, True] and accounts[0].stops == 1 and accounts[1].stops == 0
+
+
+def test_auth_episode_is_carried_from_the_stopped_account_to_the_next_build(monkeypatch):
+    """The real factory: the episode of the account being stopped reaches the next build, also across a build
+    that yields no cars (a failed setup step)."""
+    calls: list[str | None] = []
+    builds = iter([StopCountingAccount("otp_required"), None, StopCountingAccount()])
+
+    def load_gateways(notifier=None, auth_episode=None):
+        calls.append(auth_episode)
+        account = next(builds)
+        return None if account is None else {"VINA": PsaGateway(account, "VINA")}
+
+    monkeypatch.setattr(setup_flow, "load_gateways", load_gateways)
+    with TestClient(create_app("sqlite://", None), headers={CSRF_HEADER: "1"}) as c:
+        api.start_car(c.app)  # stops the first account, the build yields no cars
+        assert c.app.state.cars == {}
+        api.start_car(c.app)  # nothing was stopped in between: the value is kept
+        assert list(c.app.state.cars) == ["VINA"]
+    assert calls == [None, "otp_required", "otp_required"]

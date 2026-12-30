@@ -79,7 +79,10 @@ request URL.
   spec, e.g. `charging.schedule` arrives as a list). Downstream code must treat `None` as unknown, never as
   unplugged/not charging. `commands.py`: pure builders of the MQTT command messages (a new correlation id per send);
   `mqtt.py`: `MqttLink`, a thin paho-mqtt 1.x wrapper whose callbacks only enqueue to the account. `Account` also
-  holds the health: the `psa_auth`/OTP and MQTT-down alerts and the no-data watchdog (no successful REST read of a car
+  holds the health: the `psa_auth`/OTP alerts (once per episode; the state last alerted, `Account.auth_episode`, is
+  carried by the runtime via `app.state.psa_auth_episode` into the account built after a setup step, so a rebuild
+  neither repeats the alert nor loses the "restored" message; `otp_required` with no OTP state ever activated alerts
+  nothing), the MQTT-down alert and the no-data watchdog (no successful REST read of a car
   for 6 h) live there, with an hourly `account alive` heartbeat in the log; it re-sends the pending command once
   after a 400 (new correlation id, only while it is younger than 30 s), and refuses the same command kind for the same car within 5 s. `otp/`, `setup/` handle SMS OTP and app
   credential extraction (APK and client certificate under the data dir, `setup/paths.py`).

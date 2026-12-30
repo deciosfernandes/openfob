@@ -343,8 +343,8 @@ SESSION = {"client_id": "cid", "client_secret": "cs", "realm": "clientsB2CPeugeo
 
 
 class StubAccount:
-    def __init__(self, data, notifier):
-        self.data, self.notifier = data, notifier
+    def __init__(self, data, notifier, auth_episode=None):
+        self.data, self.notifier, self.auth_episode = data, notifier, auth_episode
         self.stops = 0
 
     def stop(self, timeout=5):
@@ -354,7 +354,8 @@ class StubAccount:
 def stub_build(monkeypatch) -> list[StubAccount]:
     built: list[StubAccount] = []
     monkeypatch.setattr(setup_flow, "build_account",
-                        lambda data, notifier=None: built.append(StubAccount(data, notifier)) or built[-1])
+                        lambda data, notifier=None, auth_episode=None:
+                        built.append(StubAccount(data, notifier, auth_episode)) or built[-1])
     return built
 
 
@@ -383,8 +384,9 @@ def test_load_gateways_one_started_account_shared_by_every_car_default_first(mon
     save_session(_from_json(SESSION))
     _set_default_vin("VF3B")
     notifier = object()
-    gateways = setup_flow.load_gateways(notifier)
+    gateways = setup_flow.load_gateways(notifier, auth_episode="login_required")
     assert list(gateways) == ["VF3B", "VF3A"]
+    assert built[0].auth_episode == "login_required"  # carried over from the account this one replaces
     assert store.get_config().vins == ["VF3B", "VF3A"]  # stored from then on
     assert len(built) == 1 and built[0].notifier is notifier
     assert built[0].data.vehicles == SESSION["vehicles"]
@@ -439,7 +441,9 @@ def test_build_account_wires_one_clock_the_session_file_and_the_notifier(monkeyp
     monkeypatch.setattr(Account, "start", lambda self: None)  # no owner thread, no I/O
     sent = []
     data = _from_json(SESSION)
-    account = setup_flow.build_account(data, notifier=lambda kind, msg: sent.append((kind, msg)))
+    account = setup_flow.build_account(data, notifier=lambda kind, msg: sent.append((kind, msg)),
+                                       auth_episode="otp_required")
+    assert account.auth_episode == "otp_required"
     session = account._session
     assert session.data is data
     assert session._clock is account._clock

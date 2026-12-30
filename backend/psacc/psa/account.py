@@ -88,7 +88,7 @@ class Account:
     """
 
     def __init__(self, session: Session, rest: PsaRest, mqtt: MqttLink, clock: Callable[[], datetime] = utcnow,
-                 notifier: Notifier | None = None):
+                 notifier: Notifier | None = None, auth_episode: str | None = None):
         self._session = session
         self._rest = rest
         self._mqtt = mqtt
@@ -118,7 +118,9 @@ class Account:
         self._connect_wait_state: str | None = None  # login_required / otp_required: wait until it changes
         # health (owner thread only)
         self._started_at = clock()
-        self._auth_episode: str | None = None  # the state that was last alerted; set until "ok" restores
+        # the auth state that was last alerted, set until "ok" restores; carried over from the account this one
+        # replaces (setup steps rebuild the account), so a rebuild neither repeats nor forgets an episode
+        self._auth_episode: str | None = auth_episode
         self._mqtt_ref: datetime | None = self._started_at
         self._mqtt_alerted = False
         self._no_data_alerted = False
@@ -284,6 +286,8 @@ class Account:
             logger.warning("PSA account: alert %s failed (%s)", kind, type(exc).__name__)
 
     def _check_auth(self, state: str) -> None:
+        if state == "otp_required" and not self._session.data.otp:
+            return  # OTP never activated: the normal middle of first-time setup, the UI guides the owner
         if state in _AUTH_STATES:
             if state != self._auth_episode:
                 self._auth_episode = state
@@ -379,6 +383,11 @@ class Account:
 
     def state(self) -> str:
         return self._session.state
+
+    @property
+    def auth_episode(self) -> str | None:
+        """The auth state last alerted (login_required / otp_required), None when none is open."""
+        return self._auth_episode
 
     def mqtt_connected(self) -> bool:
         return self._mqtt.connected()

@@ -3,7 +3,8 @@
 The car runtime lives on ``app.state``: ``cars`` (vin -> CarRuntime, default car first; empty while no PSA
 account is configured), ``default_vin``, the shared ``notifier``, and ``gateway``/``engine``/``poller`` pointing at
 the default car's runtime. ``start_car``/``stop_car`` (re)build and tear it down. A request picks its car with the
-``X-PSACC-VIN`` header (missing or unknown: the default car).
+``X-PSACC-VIN`` header (missing or unknown: the default car). ``psa_auth_episode`` keeps the PSA auth state last
+alerted by the stopped account, for the factory to hand to the next one (setup steps rebuild the account).
 """
 
 import dataclasses
@@ -154,24 +155,26 @@ def _car_name(gateway: CarGateway) -> str:
         return gateway.vin
 
 
-def _close_gateways(gateways: list[CarGateway], timeout: float = STOP_TIMEOUT_S) -> None:
+def _close_gateways(gateways: list[CarGateway], timeout: float = STOP_TIMEOUT_S, state=None) -> None:
     """Stops each distinct PSA account once (the cars share it), waiting up to ``timeout`` for its owner thread;
-    gateways without one (fakes) are skipped."""
+    gateways without one (fakes) are skipped. The stopped account's auth episode is kept on ``state``."""
     accounts = {id(a): a for g in gateways if (a := getattr(g, "account", None)) is not None}
     for account in accounts.values():
         try:
             account.stop(timeout)  # the owner thread and MQTT of a replaced account must not keep running
         except Exception as exc:
             logger.warning("could not stop the PSA account: %s", type(exc).__name__)
+        if state is not None:
+            state.psa_auth_episode = getattr(account, "auth_episode", None)
 
 
-def _shutdown(runtimes: list[CarRuntime], timeout: float = STOP_TIMEOUT_S) -> None:
+def _shutdown(runtimes: list[CarRuntime], timeout: float = STOP_TIMEOUT_S, state=None) -> None:
     """Terminal: a stopped poller and a closed engine never act again, even if a poll was still in flight."""
     for rt in runtimes:
         rt.poller.stop()
     for rt in runtimes:
         rt.engine.close()
-    _close_gateways([rt.gateway for rt in runtimes], timeout)
+    _close_gateways([rt.gateway for rt in runtimes], timeout, state)
 
 
 def _install(state, cars: dict[str, CarRuntime]) -> list[CarRuntime]:
@@ -189,7 +192,7 @@ def _install(state, cars: dict[str, CarRuntime]) -> list[CarRuntime]:
 def stop_car(app: FastAPI, timeout: float = STOP_TIMEOUT_S) -> None:
     state = app.state
     with state.car_lock:
-        _shutdown(_install(state, {}), timeout)
+        _shutdown(_install(state, {}), timeout, state)
 
 
 def _listed(loaded: CarGateway | Mapping[str, CarGateway] | None) -> list[CarGateway]:
@@ -210,7 +213,7 @@ def start_car(app: FastAPI) -> None:
     with state.car_lock:
         if state.closing:  # the app shut down (a setup step's late finally): build nothing
             return
-        _shutdown(_install(state, {}), SWAP_STOP_TIMEOUT_S)
+        _shutdown(_install(state, {}), SWAP_STOP_TIMEOUT_S, state)
         loaded = None
         cars: dict[str, CarRuntime] = {}
         try:
@@ -228,7 +231,7 @@ def start_car(app: FastAPI) -> None:
             for rt in cars.values():
                 rt.poller.stop()
                 rt.engine.close()
-            _close_gateways(_listed(loaded))  # every gateway the factory gave, built into a runtime or not
+            _close_gateways(_listed(loaded), state=state)  # every gateway the factory gave, built into a runtime or not
             cars = {}
         if not cars:
             logger.info("no PSA account configured, car features disabled")
@@ -242,6 +245,7 @@ def init_state(app: FastAPI, gateway_factory: GatewayFactory, notifier) -> None:
     app.state.notifier = notifier
     app.state.car_lock = threading.Lock()
     app.state.closing = False  # set by the app shutdown: start_car builds nothing any more
+    app.state.psa_auth_episode = None  # none at app start
     app.state.cars = {}
     app.state.default_vin = None
     app.state.gateway = app.state.engine = app.state.poller = None

@@ -21,13 +21,15 @@ class FakeNotifier:
 
 
 class Env:
-    def __init__(self, vins=("VIN0", "VIN1"), notifier=True):
+    def __init__(self, vins=("VIN0", "VIN1"), notifier=True, otp=True, auth_episode=None):
         self.clock = FakeClock(T0)
-        self.session = SimpleNamespace(state="ok", data=SimpleNamespace(vehicles=[{"vin": v} for v in vins]))
+        self.session = SimpleNamespace(state="ok", data=SimpleNamespace(vehicles=[{"vin": v} for v in vins],
+                                                                        otp={"state": 1} if otp else None))
         self.mqtt_up = True
         self.mqtt = SimpleNamespace(connected=lambda: self.mqtt_up)
         self.notifier = FakeNotifier() if notifier else None
-        self.account = Account(self.session, None, self.mqtt, self.clock, notifier=self.notifier)
+        self.account = Account(self.session, None, self.mqtt, self.clock, notifier=self.notifier,
+                               auth_episode=auth_episode)
 
     def tick(self, seconds=0.0):
         self.clock.advance(seconds)
@@ -106,6 +108,74 @@ def test_login_required_then_otp_required_are_two_episodes():
     env.tick(60)
     assert env.sent == [("psa_auth", t("alert.psa_auth")), ("psa_auth", t("alert.psa_otp")),
                         ("psa_auth", t("alert.psa_restored"))]
+
+
+def rebuilt(env, state, **kw):
+    """The account rebuilt after a setup step, carrying the last alerted auth state over (same notifier)."""
+    new = Env(auth_episode=env.account.auth_episode, **kw)
+    new.notifier = env.notifier
+    new.account._notifier = env.notifier
+    new.session.state = state
+    return new
+
+
+def test_auth_episode_is_exposed():
+    env = Env()
+    assert env.account.auth_episode is None
+    env.session.state = "login_required"
+    env.tick()
+    assert env.account.auth_episode == "login_required"
+
+
+def test_same_auth_state_after_a_rebuild_is_not_alerted_again():
+    env = Env()
+    env.session.state = "otp_required"
+    env.tick()
+    new = rebuilt(env, "otp_required")
+    new.tick(60)
+    assert env.sent == [("psa_auth", t("alert.psa_otp"))]
+    assert new.account.auth_episode == "otp_required"
+
+
+def test_restored_sent_once_by_the_rebuilt_account():
+    env = Env()
+    env.session.state = "login_required"
+    env.tick()
+    new = rebuilt(env, "ok")
+    new.tick(60)
+    new.tick(60)
+    assert env.sent == [("psa_auth", t("alert.psa_auth")), ("psa_auth", t("alert.psa_restored"))]
+
+
+def test_login_required_then_otp_required_after_a_rebuild_are_two_episodes():
+    env = Env()
+    env.session.state = "login_required"
+    env.tick()
+    new = rebuilt(env, "otp_required")
+    new.tick(60)
+    assert env.sent == [("psa_auth", t("alert.psa_auth")), ("psa_auth", t("alert.psa_otp"))]
+
+
+def test_otp_required_without_otp_state_is_silent_and_opens_no_episode():
+    env = Env(otp=False)  # first-time setup: logged in, OTP never activated
+    env.session.state = "otp_required"
+    env.tick()
+    env.tick(60)
+    env.session.state = "ok"
+    env.tick(60)
+    assert env.sent == []
+    assert env.account.auth_episode is None
+
+
+def test_otp_required_without_otp_state_keeps_an_open_login_episode():
+    env = Env()
+    env.session.state = "login_required"
+    env.tick()
+    new = rebuilt(env, "otp_required", otp=False)  # signed in again, OTP not redone yet
+    new.tick(60)
+    new.session.state = "ok"
+    new.tick(60)
+    assert env.sent == [("psa_auth", t("alert.psa_auth")), ("psa_auth", t("alert.psa_restored"))]
 
 
 def test_mqtt_down_15_min_alerts_once():
