@@ -26,3 +26,19 @@ def test_configure_logging_sets_root_info():
     finally:
         root.setLevel(saved[0])
         root.handlers[:] = saved[1]
+
+
+def test_file_log_lines_start_with_a_timestamp(tmp_path, monkeypatch):
+    import re
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    handler = main.file_log_handler()
+    try:
+        record = logging.LogRecord("psacc.test", logging.INFO, __file__, 1, "hello", None, None)
+        handler.emit(record)
+        handler.flush()
+    finally:
+        handler.close()
+    line = (tmp_path / "logs" / "psacc.log").read_text(encoding="utf-8").splitlines()[0]
+    assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} INFO:", line), line
+    assert line.endswith("psacc.test - hello")

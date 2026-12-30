@@ -146,7 +146,7 @@ def file_log_handler() -> RotatingFileHandler:
         log_dir / "psacc.log", maxBytes=2_000_000, backupCount=4, encoding="utf-8", delay=True
     )
     handler.setLevel(logging.INFO)
-    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    handler.setFormatter(logging.Formatter("%(asctime)s " + LOG_FORMAT))  # stdout format unchanged
     return handler
 
 
