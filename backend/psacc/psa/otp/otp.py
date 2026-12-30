@@ -15,6 +15,7 @@ from Cryptodome.Hash import SHA256
 
 from . import oaep
 from .load import IWData
+from .tokenizer import Tokenizer
 from ... import settings
 
 # pylint: disable=invalid-name
@@ -57,6 +58,33 @@ def number_to_base36(n):
         digits += base36[int(n % b)]
         n //= b
     return digits
+
+
+def _encode(value):
+    """JSON-safe copy of an OTP attribute: bytes as {"__bytes__": hex}, Tokenizer as its three fields."""
+    if isinstance(value, bytes):
+        return {"__bytes__": value.hex()}
+    if isinstance(value, Tokenizer):
+        return {"__tokenizer__": _encode(vars(value))}
+    if isinstance(value, dict):
+        return {k: _encode(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_encode(v) for v in value]
+    return value
+
+
+def _decode(value):
+    if isinstance(value, dict):
+        if set(value) == {"__bytes__"}:
+            return bytes.fromhex(value["__bytes__"])
+        if set(value) == {"__tokenizer__"}:
+            tokenizer = Tokenizer.__new__(Tokenizer)
+            tokenizer.__dict__.update(_decode(value["__tokenizer__"]))
+            return tokenizer
+        return {k: _decode(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode(v) for v in value]
+    return value
 
 
 class ConfigException(Exception):
@@ -294,6 +322,25 @@ class Otp:
             key = RSA.construct((int(self.Kiw, 16), Otp.exponent))
             self.cipher = oaep.new(key, hash_algo=SHA256)
 
+    def to_dict(self) -> dict:
+        """What `__getstate__` pickles, as JSON-safe data: IWData inlined without its back-reference."""
+        state = self.__getstate__()
+        data = {k: v for k, v in vars(state.pop("data")).items() if k != "IW"}
+        state = _encode(state)
+        state["data"] = _encode(data)
+        return state
+
+    @classmethod
+    def from_dict(cls, state: dict) -> "Otp":
+        state = _decode(state)
+        data_state = state.pop("data")
+        otp = cls.__new__(cls)
+        data = IWData.__new__(IWData)
+        data.__dict__.update(data_state)
+        data.IW = otp
+        otp.__setstate__({**state, "data": data})
+        return otp
+
     @staticmethod
     def set_proxies(proxies):
         Otp.proxies = proxies
@@ -351,3 +398,30 @@ def new_otp_session(smscode, codepin, old_otp_session: Otp = None, ):
     otp.activation_finalyze()
     save_otp(otp)
     return otp
+
+
+def activate(sms_code: str, pin: str, previous: dict | None = None) -> dict:
+    """`new_otp_session` without the pickle file: the activated state as a plain dict (network calls)."""
+    device_id = (previous or {}).get("device_id")
+    otp = Otp("bb8e981582b0f31353108fb020bead1c", **({"device_id": device_id} if device_id else {}))
+    otp.smsCode = sms_code
+    otp.codepin = pin
+    otp.activation_start()
+    otp.activation_finalyze()
+    return otp.to_dict()
+
+
+def generate_code(state: dict) -> tuple[str, dict]:
+    """One OTP code and the advanced state (network calls); ConfigException when the state is unusable."""
+    try:
+        if not isinstance(state, dict) or state.get("Kiw") is None:
+            raise ConfigException("OTP state is not activated")
+        otp = Otp.from_dict(state)
+        code = otp.get_otp_code()
+    except ConfigException:
+        raise
+    except (KeyError, TypeError, AttributeError, ValueError) as ex:
+        raise ConfigException(f"OTP state unusable: {type(ex).__name__}") from ex
+    if code is None:
+        raise ConfigException("Can't get otp code (code is None)")
+    return code, otp.to_dict()
