@@ -25,11 +25,14 @@ function NoCarNotice() {
   const t = useT()
   if (!data || location.pathname === '/definicoes') return null
   const otpOnly = data.psa_state === 'otp_required'
+  // the session died with the app running: the car data shown is frozen
+  const expired = data.psa_state === 'login_required' && !!data.car
   const loginNeeded = data.psa_state ? data.psa_state === 'login_required' : !data.psa_connected
-  if (!otpOnly && !(loginNeeded && !data.car)) return null
+  if (!otpOnly && !expired && !(loginNeeded && !data.car)) return null
+  const text = otpOnly ? 'shell.otpRequired' : expired ? 'shell.sessionExpired' : 'shell.noAccount'
   return (
     <Alert severity="info" sx={{ mb: 2 }}>
-      {t(otpOnly ? 'shell.otpRequired' : 'shell.noAccount')}{' '}
+      {t(text)}{' '}
       <Link component={RouterLink} to="/definicoes" sx={{ fontWeight: 600 }}>
         {t('shell.configureInSettings')}
       </Link>

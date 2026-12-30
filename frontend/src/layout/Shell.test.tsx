@@ -39,6 +39,7 @@ function setup(over: object, path = '/controlo') {
 
 const OTP = 'A PSA pede nova validação: refaça o SMS e o PIN em Definições.'
 const NO_ACCOUNT = 'A conta PSA ainda não está configurada.'
+const EXPIRED = 'Sessão PSA expirada: inicie sessão novamente em Definições.'
 
 describe('Shell PSA banner', () => {
   it('shows the SMS/PIN banner for otp_required', async () => {
@@ -56,6 +57,24 @@ describe('Shell PSA banner', () => {
   it('shows the account banner for login_required without a car', async () => {
     setup({ psa_state: 'login_required' })
     expect(await screen.findByText(new RegExp(NO_ACCOUNT))).toBeTruthy()
+  })
+
+  it('shows the session-expired banner for login_required with stale car data', async () => {
+    setup({ psa_state: 'login_required', car: { soc: 50 } })
+    expect(await screen.findByText(new RegExp(EXPIRED))).toBeTruthy()
+    expect(screen.queryByText(new RegExp(NO_ACCOUNT))).toBeNull()
+  })
+
+  it('hides the session-expired banner on Definições', async () => {
+    setup({ psa_state: 'login_required', car: { soc: 50 } }, '/definicoes')
+    await screen.findByText('page')
+    expect(screen.queryByText(new RegExp(EXPIRED))).toBeNull()
+  })
+
+  it('shows no banner with car data when psa_state is missing (as before)', async () => {
+    setup({ car: { soc: 50 } })
+    await screen.findByText('page')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('behaves as before when psa_state is missing', async () => {

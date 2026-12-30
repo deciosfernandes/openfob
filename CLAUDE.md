@@ -171,8 +171,9 @@ request URL.
 UI is Material UI (MUI v9, Emotion; no Tailwind): `theme.ts` (near-black dark / light schemes, `colorSchemeSelector:
 'class'`, user picks auto/light/dark in the sidebar car card), `styles.css` only mirrors the palette as CSS vars for
 recharts/leaflet. `main.tsx`/`App.tsx` (theme, router, react-query), `api.ts` (fetch wrapper adding `X-PSACC`),
-`useStatus.ts`, `layout/` (Shell: top bar + temporary drawer below `md`, permanent drawer above; Sidebar with the car
-card: name, SoC, range, data age, MQTT, wake-up, theme), `pages/` (Painel, Automacao and Definicoes with tabs kept in
+`useStatus.ts`, `layout/` (Shell: top bar + temporary drawer below `md`, permanent drawer above; PSA banner, never on
+Definições: `otp_required` → redo SMS/PIN, `login_required` with car data → session expired, without car data → account
+not set up; Sidebar with the car card: name, SoC, range, data age, MQTT, wake-up, theme), `pages/` (Painel, Automacao and Definicoes with tabs kept in
 `?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones), `components/`
 (`ui.tsx` shared primitives: PageHeader, Section, StatCard, CardGrid, Segmented, ConfirmButton, Hint; TariffEditor,
 SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers), `format.ts`
