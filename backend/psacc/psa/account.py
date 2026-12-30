@@ -4,6 +4,7 @@ import json
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, TimeoutError as FutureTimeout
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ MIN_FORCED_REFRESH_S = 120  # a remote token younger than this is not refreshed 
 WAKEUP_LIMIT = 6  # wake-ups per window, for the whole account (as the old process-wide decorator)
 WAKEUP_WINDOW_S = 20 * 60
 DUPLICATE_S = 5  # the same command kind for the same car within this is refused
+CONNECT_GRACE_S = 5.0  # a command sent this soon after connect() waits for the broker's answer
 RESEND_MAX_AGE_S = 30  # a command answered "token expired" is re-sent only while younger than this
 # mqtt reports the lock state as an int; only these two values have been observed on real cars
 MQTT_DOORS_LOCKING_STATE = {1: True, 3: False}  # 1 = Locked, 3 = Unlocked
@@ -123,6 +125,7 @@ class Account:
         self._observed: dict[tuple[str, str], tuple[str, datetime]] = {}
         self._tick_gate: datetime | None = None
         self._mqtt_started = False  # connect() returned once: from then on reconnecting is paho's job
+        self._connect_started: float | None = None  # time.monotonic() of that connect()
         self._connect_failures = 0
         self._connect_retry_at: datetime | None = None
         self._connect_wait_state: str | None = None  # login_required / otp_required: wait until it changes
@@ -361,6 +364,7 @@ class Account:
             self._connect_backoff(now, "MQTT connect failed", exc)
             return
         self._mqtt_started = True
+        self._connect_started = time.monotonic()
         self._connect_failures = 0
 
     def _connect_backoff(self, now: datetime, what: str, exc: Exception) -> None:
@@ -483,6 +487,7 @@ class Account:
     def _publish(self, cmd: Command, now: datetime) -> str | None:
         """Publish under a new correlation id; None (logged) when MQTT is down or the session has no token."""
         car = self._car(cmd.vin)
+        self._await_first_connect()
         if not self._mqtt.connected():  # the link drops a publish silently while disconnected
             logger.warning("%s %s not sent: MQTT not connected", car, cmd.kind)
             return None
@@ -496,6 +501,16 @@ class Account:
         logger.debug("mqtt publish %s %s", topic, cmd.params)  # never the payload: it embeds the token
         self._mqtt.publish(topic, payload)
         return correlation_id
+
+    def _await_first_connect(self) -> None:
+        """Right after ``connect()`` the broker has not answered yet: give it ``CONNECT_GRACE_S`` (counted from the
+        connect) before a command is refused, so the first wake-up after a start is not dropped. Later, a link that
+        is down is refused at once."""
+        if self._connect_started is None:
+            return
+        deadline = self._connect_started + CONNECT_GRACE_S
+        while not self._mqtt.connected() and time.monotonic() < deadline and not self.stopping.is_set():
+            time.sleep(0.05)
 
     # --- MQTT callbacks (paho thread: enqueue only) ---------------------------------------------------------------
 

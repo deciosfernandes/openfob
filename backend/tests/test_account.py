@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from psacc.psa import account as account_module
 from psacc.psa import commands
 from psacc.psa.account import DUPLICATE_S, MIN_FORCED_REFRESH_S, Account, AccountBusy
 from psacc.psa.constants import REMOTE_URL, realm_info
@@ -67,7 +68,8 @@ class World:
 
 
 @pytest.fixture
-def make():
+def make(monkeypatch):
+    monkeypatch.setattr(account_module, "CONNECT_GRACE_S", 0.0, raising=False)  # tests that leave MQTT down
     accounts: list[Account] = []
 
     def _make(delay: float = 0.0, connect: bool = True, connect_errors=()):
@@ -750,3 +752,21 @@ def test_start_twice_keeps_one_owner_and_start_after_stop_raises(make):
     env.account.stop()
     with pytest.raises(RuntimeError):
         env.account.start()
+
+
+def test_a_command_right_after_start_waits_for_the_mqtt_connection(make, monkeypatch):
+    """The broker answers the connect a moment after start(): the first wake-up must not be dropped meanwhile."""
+    monkeypatch.setattr(account_module, "CONNECT_GRACE_S", 5.0)
+    env = make(connect=False)
+    threading.Timer(0.3, env.mqtt.fire_connect).start()
+    assert env.account.send(commands.wakeup("VIN1")) is True
+    assert len(env.mqtt.published) == 1
+
+
+def test_a_command_does_not_wait_once_the_grace_after_connect_is_over(make, monkeypatch):
+    monkeypatch.setattr(account_module, "CONNECT_GRACE_S", 0.2)
+    env = make(connect=False)
+    time.sleep(0.3)
+    started = time.monotonic()
+    assert env.account.send(commands.wakeup("VIN1")) is False  # MQTT really down: refused at once, as before
+    assert time.monotonic() - started < 0.15
