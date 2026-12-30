@@ -1,0 +1,456 @@
+"""The account owner: one thread through which all PSA I/O of the account goes (tokens, REST, MQTT)."""
+import dataclasses
+import json
+import logging
+import queue
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future, TimeoutError as FutureTimeout
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import TypeVar
+
+from psacc.gateway import CarSnapshot, merge_mqtt_event, snapshot_from_status
+from psacc.psa import commands
+from psacc.psa.commands import Command
+from psacc.psa.constants import DEFAULT_PRECONDITIONING_PROGRAM
+from psacc.psa.mqtt import MqttLink
+from psacc.psa.rest import PsaRest
+from psacc.psa.session import BACKOFF_S, LoginRequired, OtpRequired, Session, Transient, utcnow
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+CALL_TIMEOUT_S = 45
+MAX_SLEEP_S = 60  # the owner wakes at least this often
+MIN_TICK_GAP_S = 5  # after a tick that left the session due, do not tick again sooner
+WAKEUP_LIMIT = 6  # wake-ups per window, for the whole account (as the old process-wide decorator)
+WAKEUP_WINDOW_S = 20 * 60
+DUPLICATE_S = 5  # the same command kind for the same car within this is refused
+RESEND_MAX_AGE_S = 30  # a command answered "token expired" is re-sent only while younger than this
+# mqtt reports the lock state as an int; only these two values have been observed on real cars
+MQTT_DOORS_LOCKING_STATE = {1: True, 3: False}  # 1 = Locked, 3 = Unlocked
+_SESSION_ERRORS = (Transient, LoginRequired, OtpRequired)
+_STOP = object()
+
+
+class AccountBusy(RuntimeError):
+    """The account is stopped (or never started), or the owner did not answer in time."""
+
+
+@dataclass(frozen=True)
+class _Pending:
+    cmd: Command
+    correlation_id: str
+    sent_at: datetime
+    resent: bool = False
+
+
+def _event_date(value, now: datetime) -> datetime:
+    """UTC timestamp of an mqtt event ('2022-03-30T12:00:52Z'), now when missing or malformed."""
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return now
+
+
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _stamp(at: datetime) -> str:
+    return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Account:
+    """Owns the PSA session of the account on one daemon thread, ``psa-account``.
+
+    Everything that talks to PSA runs on that thread: callers hand it jobs through ``call()`` (``read``/``send``
+    wrap it) and paho's callbacks only enqueue. The lock-free reads (``latest``, ``state``, ``mqtt_connected``,
+    ``vehicle``, ``lock_state``, ``last_rest_ok``) read attributes that only the owner writes, always replaced
+    whole, never mutated in place.
+
+    MQTT wiring: the link is built first with callbacks that forward to this account's ``on_mqtt_connect``,
+    ``on_mqtt_disconnect`` and ``on_mqtt_message`` (late-bound lambdas, see ``tests/test_account.py``); paho only
+    fires them after ``connect()``, which the owner calls once started.
+    """
+
+    def __init__(self, session: Session, rest: PsaRest, mqtt: MqttLink, clock: Callable[[], datetime] = utcnow):
+        self._session = session
+        self._rest = rest
+        self._mqtt = mqtt
+        self._clock = clock
+        self._inbox: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._stopped = threading.Event()
+        self._subscribers_lock = threading.Lock()
+        self._subscribers: dict[str, tuple[Callable[[CarSnapshot], None], ...]] = {}
+        # owner-written state
+        self._latest: dict[str, CarSnapshot] = {}
+        self._last_rest_ok: dict[str, datetime] = {}
+        self._lock_state: dict[str, tuple[bool, datetime]] = {}
+        self._programs: dict[str, dict] = {}
+        self._last_sent: dict[tuple[str, str], datetime] = {}
+        self._pending: _Pending | None = None
+        self._wakeups: tuple[datetime, ...] = ()
+        self._observed: dict[tuple[str, str], tuple[float | None, datetime]] = {}
+        self._tick_gate: datetime | None = None
+        self._mqtt_started = False  # connect() returned once: from then on reconnecting is paho's job
+        self._connect_failures = 0
+        self._connect_retry_at: datetime | None = None
+        self._connect_wait_state: str | None = None  # login_required / otp_required: wait until it changes
+
+    # --- lifecycle ------------------------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="psa-account", daemon=True)
+        self._thread.start()
+        self._inbox.put((self._maybe_connect, None))
+
+    def stop(self, timeout: float = 5) -> None:
+        """Terminal: pending and later calls get AccountBusy."""
+        self._stopped.set()
+        thread = self._thread
+        if thread is None:
+            return
+        self._inbox.put(_STOP)
+        if thread is not threading.current_thread():
+            thread.join(timeout)
+
+    def call(self, fn: Callable[[], T], timeout: float = CALL_TIMEOUT_S) -> T:
+        """Run ``fn`` on the owner thread and return its result (or raise its exception); inline when already on it.
+        A job whose caller timed out stays queued and may still run later: acceptable, every job is idempotent
+        enough (a read, or a send that the 5 s duplicate window covers)."""
+        if self._thread is not None and threading.current_thread() is self._thread:
+            return fn()
+        if self._thread is None or self._stopped.is_set():
+            raise AccountBusy("PSA account not running")
+        future: Future = Future()
+        self._inbox.put((fn, future))
+        try:
+            return future.result(timeout)
+        except FutureTimeout:
+            raise AccountBusy("PSA account busy") from None
+
+    def _run(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                item = self._inbox.get(timeout=self._guard(self._sleep_s, MAX_SLEEP_S))
+            except queue.Empty:
+                item = None
+            if item is _STOP:
+                break
+            self._guard(self._housekeeping)
+            if item is not None:
+                self._run_job(*item)
+        self._guard(self._mqtt.stop)
+        while True:  # nobody will run these any more
+            try:
+                item = self._inbox.get_nowait()
+            except queue.Empty:
+                break
+            if item is not _STOP and item[1] is not None:
+                item[1].set_exception(AccountBusy("PSA account stopped"))
+
+    def _guard(self, fn: Callable[[], T], default: T | None = None) -> T | None:
+        try:
+            return fn()
+        except Exception:
+            logger.exception("PSA account: %s failed", getattr(fn, "__name__", "job"))
+            return default
+
+    def _run_job(self, fn: Callable, future: Future | None) -> None:
+        if future is None:
+            self._guard(fn)
+            return
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(fn())
+        except Exception as exc:  # the caller gets it
+            future.set_exception(exc)
+
+    def _sleep_s(self) -> float:
+        now = self._clock()
+        due = self._session.next_due()
+        if self._tick_gate is not None:
+            due = max(due, self._tick_gate)
+        deadline = min(due, now + timedelta(seconds=MAX_SLEEP_S))
+        if not self._mqtt_started and self._connect_retry_at is not None:
+            deadline = min(deadline, self._connect_retry_at)
+        return min(max((deadline - now).total_seconds(), 0.0), MAX_SLEEP_S)
+
+    def _housekeeping(self) -> None:
+        self._guard(self._maybe_connect)
+        now = self._clock()
+        if (self._tick_gate is None or now >= self._tick_gate) and self._session.next_due() <= now:
+            self._session.tick()
+            still_due = self._session.next_due() <= self._clock()
+            self._tick_gate = now + timedelta(seconds=MIN_TICK_GAP_S) if still_due else None
+        self._guard(lambda: self._health(now))
+
+    def _health(self, now: datetime) -> None:
+        """Health checks (added later)."""
+
+    def _maybe_connect(self) -> None:
+        if self._mqtt_started:
+            return
+        now = self._clock()
+        if self._connect_retry_at is not None and now < self._connect_retry_at:
+            return
+        if self._connect_wait_state is not None and self._session.state == self._connect_wait_state:
+            return
+        self._connect_wait_state = None
+        try:
+            token = self._session.remote_token()
+        except Transient as exc:
+            self._connect_retry_at = exc.retry_at
+            logger.info("MQTT connect postponed: %s", type(exc).__name__)
+            return
+        except (LoginRequired, OtpRequired) as exc:
+            self._connect_wait_state = self._session.state
+            logger.info("MQTT connect postponed: %s", type(exc).__name__)
+            return
+        try:
+            self._mqtt.connect(token, self._topics())
+        except Exception as exc:  # DNS, network down, refused: paho's loop never started, so retry here
+            delay = BACKOFF_S[min(self._connect_failures, len(BACKOFF_S) - 1)]
+            self._connect_failures += 1
+            self._connect_retry_at = now + timedelta(seconds=delay)
+            logger.warning("MQTT connect failed (%s), retrying in %d s", type(exc).__name__, delay)
+            return
+        self._mqtt_started = True
+        self._connect_failures = 0
+        self._connect_retry_at = None
+
+    def _topics(self) -> list[str]:
+        data = self._session.data
+        return ([commands.RESPONSE_TOPIC + commands.mqtt_customer_id(data) + "/#"]
+                + [commands.EVENT_TOPIC + v["vin"] for v in data.vehicles if isinstance(v.get("vin"), str)])
+
+    # --- public API -----------------------------------------------------------------------------------------------
+
+    def read(self, vin: str, wake: bool = False) -> CarSnapshot:
+        """REST status of the car (after a wake-up if asked); RuntimeError("PSA status unavailable") on failure."""
+        return self.call(lambda: self._read(vin, wake))
+
+    def send(self, cmd: Command) -> bool:
+        """True when the command was published. Never raises."""
+        try:
+            return self.call(lambda: self._send(cmd))
+        except AccountBusy as exc:
+            logger.warning("%s not sent: %s", cmd.kind, exc)
+            return False
+
+    def latest(self, vin: str) -> CarSnapshot | None:
+        return self._latest.get(vin)
+
+    def state(self) -> str:
+        return self._session.state
+
+    def mqtt_connected(self) -> bool:
+        return self._mqtt.connected()
+
+    def vehicle(self, vin: str) -> dict | None:
+        return next((v for v in self._session.data.vehicles if v.get("vin") == vin), None)
+
+    def lock_state(self, vin: str) -> tuple[bool, datetime] | None:
+        return self._lock_state.get(vin)
+
+    def subscribe(self, vin: str, cb: Callable[[CarSnapshot], None]) -> None:
+        """``cb`` gets each MQTT-merged snapshot of the car, on the owner thread: it must not block."""
+        with self._subscribers_lock:
+            self._subscribers = {**self._subscribers, vin: (*self._subscribers.get(vin, ()), cb)}
+
+    def last_rest_ok(self, vin: str) -> datetime | None:
+        return self._last_rest_ok.get(vin)
+
+    # --- jobs (owner thread) --------------------------------------------------------------------------------------
+
+    def _car(self, vin: str) -> str:
+        for i, v in enumerate(self._session.data.vehicles):
+            if v.get("vin") == vin:
+                return f"car{i}"
+        return "car?"
+
+    def _read(self, vin: str, wake: bool) -> CarSnapshot:
+        car = self._car(vin)
+        vehicle = self.vehicle(vin)
+        if vehicle is None:
+            logger.warning("PSA status of an unknown car requested")
+            raise RuntimeError("PSA status unavailable")
+        if wake:
+            self._send(commands.wakeup(vin))
+        try:
+            status = self._rest.status(vehicle["id"])
+        except Exception as exc:
+            logger.warning("%s PSA status failed: %s", car, type(exc).__name__)
+            raise RuntimeError("PSA status unavailable") from exc
+        snap = snapshot_from_status(vin, status)
+        lock = self._lock_state.get(vin)
+        if lock is not None and lock[1] > snap.at:  # mqtt is live while the REST api lags behind
+            snap = dataclasses.replace(snap, locked=lock[0])
+        self._latest = {**self._latest, vin: snap}
+        self._last_rest_ok = {**self._last_rest_ok, vin: self._clock()}
+        self._observe("rest", vin, snap.soc, snap.energy_at or snap.at)
+        return snap
+
+    def _send(self, cmd: Command) -> bool:
+        try:
+            return self._publish_new(cmd)
+        except Exception:
+            logger.exception("%s %s not sent", self._car(cmd.vin), cmd.kind)
+            return False
+
+    def _publish_new(self, cmd: Command) -> bool:
+        car, now = self._car(cmd.vin), self._clock()
+        if cmd.kind == "wakeup":
+            window = timedelta(seconds=WAKEUP_WINDOW_S)
+            self._wakeups = tuple(t for t in self._wakeups if timedelta(0) <= now - t < window)
+            if len(self._wakeups) >= WAKEUP_LIMIT:
+                logger.warning("%s wake-up skipped: wake-up limit reached (%d per %d min)", car, WAKEUP_LIMIT,
+                               WAKEUP_WINDOW_S // 60)
+                return False
+        last = self._last_sent.get((cmd.vin, cmd.kind))
+        if last is not None and timedelta(0) <= now - last < timedelta(seconds=DUPLICATE_S):
+            logger.info("%s %s not sent: same command less than %d s ago", car, cmd.kind, DUPLICATE_S)
+            return False
+        if cmd.kind == "precondition" and cmd.params.get("programs") == DEFAULT_PRECONDITIONING_PROGRAM \
+                and cmd.vin in self._programs:
+            cmd = dataclasses.replace(cmd, params={**cmd.params, "programs": self._programs[cmd.vin]})
+        correlation_id = self._publish(cmd, now)
+        if correlation_id is None:
+            return False
+        if cmd.kind == "wakeup":
+            self._wakeups = (*self._wakeups, now)
+        self._last_sent = {**self._last_sent, (cmd.vin, cmd.kind): now}
+        self._pending = _Pending(cmd, correlation_id, now)
+        logger.info("%s %s sent", car, cmd.kind)
+        return True
+
+    def _publish(self, cmd: Command, now: datetime, force_token: bool = False) -> str | None:
+        """Publish under a new correlation id; None (logged) when MQTT is down or the session has no token."""
+        car = self._car(cmd.vin)
+        if not self._mqtt.connected():  # the link drops a publish silently while disconnected
+            logger.warning("%s %s not sent: MQTT not connected", car, cmd.kind)
+            return None
+        try:
+            token = self._session.remote_token(force=force_token)
+        except _SESSION_ERRORS as exc:
+            logger.warning("%s %s not sent: %s", car, cmd.kind, type(exc).__name__)
+            return None
+        topic, payload, correlation_id = commands.encode(cmd, commands.mqtt_customer_id(self._session.data), token,
+                                                         now)
+        logger.debug("mqtt publish %s %s", topic, cmd.params)  # never the payload: it embeds the token
+        self._mqtt.publish(topic, payload)
+        return correlation_id
+
+    # --- MQTT callbacks (paho thread: enqueue only) ---------------------------------------------------------------
+
+    def on_mqtt_connect(self) -> None:
+        self._inbox.put((lambda: logger.info("MQTT connected"), None))
+
+    def on_mqtt_disconnect(self, rc: int) -> None:
+        self._inbox.put((lambda: self._on_disconnect(rc), None))
+
+    def on_mqtt_message(self, topic: str, payload: bytes) -> None:
+        self._inbox.put((lambda: self._on_message(topic, payload), None))
+
+    # --- MQTT handling (owner thread) -----------------------------------------------------------------------------
+
+    def _on_disconnect(self, rc: int) -> None:
+        logger.info("MQTT disconnected (rc=%s)", rc)
+        if rc not in (1, 7):
+            return
+        # the broker drops the socket without CONNACK on an expired token: paho would retry it forever
+        try:
+            token = self._session.remote_token(force=True)
+        except _SESSION_ERRORS as exc:
+            logger.info("MQTT token refresh after disconnect: %s", type(exc).__name__)
+            return
+        self._mqtt.set_token(token)
+
+    def _on_message(self, topic: str, payload: bytes) -> None:
+        logger.debug("mqtt message %s %s", topic, payload)  # payload holds VIN and position
+        try:
+            data = json.loads(payload)
+        except (ValueError, TypeError):
+            logger.debug("mqtt message is not JSON")
+            return
+        if not isinstance(data, dict):
+            return
+        if topic.startswith(commands.RESPONSE_TOPIC):
+            self._on_response(data)
+        elif topic.startswith(commands.EVENT_TOPIC):
+            self._on_event(data)
+
+    def _on_response(self, data: dict) -> None:
+        """Only the pending request (same correlation id; any, when the response has none) is re-sent once on an
+        expired token, while recent and under a new correlation id: PSA rejects a replay as duplicate."""
+        if "return_code" not in data:
+            return
+        code, correlation_id = str(data["return_code"]), data.get("correlation_id")
+        pending = self._pending
+        answers = pending is not None and correlation_id in (None, pending.correlation_id)
+        if answers:
+            self._pending = None
+        kind = pending.cmd.kind if answers else "command"
+        if code == "0":
+            logger.info("%s accepted", kind)
+        elif code == "400":
+            logger.info("%s: remote token expired", kind)
+            try:
+                token = self._session.remote_token(force=True)
+            except _SESSION_ERRORS as exc:
+                logger.warning("remote token refresh failed: %s", type(exc).__name__)
+                return
+            self._mqtt.set_token(token)
+            now = self._clock()
+            if answers and not pending.resent and now - pending.sent_at < timedelta(seconds=RESEND_MAX_AGE_S):
+                correlation_id = self._publish(pending.cmd, now)
+                if correlation_id is not None:
+                    self._pending = dataclasses.replace(pending, correlation_id=correlation_id, resent=True)
+                    logger.info("%s sent again", kind)
+            else:
+                logger.info("%s not sent again (not pending, already re-sent or too old)", kind)
+        else:
+            logger.info("%s failed: %s %s", kind, code, data.get("reason", "?"))
+
+    def _on_event(self, data: dict) -> None:
+        vin = data.get("vin")
+        if not isinstance(vin, str) or self.vehicle(vin) is None:
+            return
+        now = self._clock()
+        programs = _dict(data.get("precond_state")).get("programs")
+        if isinstance(programs, dict) and programs:
+            self._programs = {**self._programs, vin: programs}
+        locking = _dict(data.get("doors_state")).get("doors_locking_state")
+        if isinstance(locking, int) and not isinstance(locking, bool):
+            locked = MQTT_DOORS_LOCKING_STATE.get(locking)
+            if locked is None:
+                logger.warning("unknown doors_locking_state %s", locking)
+            else:
+                self._lock_state = {**self._lock_state, vin: (locked, _event_date(data.get("date"), now))}
+        last = self._latest.get(vin)
+        if last is None:
+            return  # nothing to merge into before the first REST read: the next poll catches up
+        snap = merge_mqtt_event(last, {**data, "charging_state": _dict(data.get("charging_state"))})
+        if snap is None:
+            return
+        self._latest = {**self._latest, vin: snap}
+        self._observe("mqtt", vin, snap.soc, snap.at)
+        for cb in self._subscribers.get(vin, ()):
+            try:
+                cb(snap)
+            except Exception:
+                logger.exception("snapshot subscriber failed")
+
+    def _observe(self, source: str, vin: str, soc: float | None, at: datetime) -> None:
+        """One INFO line per changed (SoC, source timestamp) per source and car."""
+        key = (source, vin)
+        if self._observed.get(key) == (soc, at):
+            return
+        self._observed = {**self._observed, key: (soc, at)}
+        logger.info("obs %s soc=%s at=%s %s", source, "?" if soc is None else f"{soc:g}", _stamp(at),
+                    self._car(vin))
