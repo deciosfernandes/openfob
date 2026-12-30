@@ -7,11 +7,13 @@ from dataclasses import dataclass, field, fields
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 import requests
 
 from psacc import settings
-from psacc.psa.constants import realm_info
+from psacc.psa.constants import REMOTE_URL, realm_info
+from psacc.psa.otp.otp import ConfigException
 
 log = logging.getLogger(__name__)
 
@@ -159,11 +161,22 @@ class OtpRequired(Exception):
 
 
 Http = Callable[..., requests.Response]
+State = Literal["ok", "degraded", "login_required", "otp_required"]
+
+_DAY = timedelta(hours=24)
+
+
+@dataclass
+class _Backoff:
+    """Passing failures of one endpoint: the ladder position and when the next attempt may go out."""
+
+    failures: int = 0
+    retry_at: datetime | None = None
 
 
 class Session:
-    """The single place that refreshes the OAuth pair and classifies the errors. Synchronous, not thread-safe:
-    the account owner thread is its only caller."""
+    """The single place that refreshes the OAuth and remote token pairs, spends OTP codes and classifies the
+    errors. Synchronous, not thread-safe: the account owner thread is its only caller."""
 
     def __init__(self, data: SessionData, http: Http, clock: Callable[[], datetime] = utcnow,
                  save: Callable[[SessionData], None] = save_session,
@@ -172,10 +185,11 @@ class Session:
         self._http = http
         self._clock = clock
         self._save = save
-        self._otp_code = otp_code  # used by the remote token (later task)
-        self._failures = 0
-        self._retry_at: datetime | None = None
+        self._otp_code = otp_code
+        self._oauth = _Backoff()
+        self._remote = _Backoff()
         self._login_required = False
+        self._otp_required = False
         self._stale = False
 
     def access_token(self) -> str:
@@ -188,8 +202,8 @@ class Session:
                 and (data.oauth_expires_at is None
                      or data.oauth_expires_at - now > timedelta(seconds=ACCESS_MARGIN_S))):
             return data.oauth_access
-        if self._retry_at is not None and now < self._retry_at:
-            raise Transient("PSA token endpoint backing off", self._retry_at)
+        if self._oauth.retry_at is not None and now < self._oauth.retry_at:
+            raise Transient("PSA token endpoint backing off", self._oauth.retry_at)
         if data.oauth_refresh is None:
             self._login_required = True
             raise LoginRequired("no refresh token")
@@ -207,6 +221,133 @@ class Session:
         self._login_required = False
         self._apply(payload)
 
+    def remote_token(self, force: bool = False) -> str:
+        """A valid remote (MQTT) access token. Refreshes it when older than REMOTE_TTL_S or forced; a rejected
+        refresh token is replaced with an OTP grant, within the budget and retry schedule. OAuth errors propagate."""
+        if self._login_required:
+            raise LoginRequired("PSA login required")
+        if self._otp_needed():
+            raise OtpRequired("PSA remote access needs a new OTP activation")
+        now = self._clock()
+        data = self.data
+        if (not force and data.remote_access is not None and data.remote_at is not None
+                and timedelta(0) <= now - data.remote_at < timedelta(seconds=REMOTE_TTL_S)):
+            return data.remote_access
+        if self._remote.retry_at is not None and now < self._remote.retry_at:
+            raise Transient("PSA remote token endpoint backing off", self._remote.retry_at)
+        self.access_token()
+        if data.remote_refresh is not None:
+            payload = self._remote_post("refresh", {"grant_type": "refresh_token",
+                                                    "refresh_token": data.remote_refresh})
+            if payload is not None:
+                self._apply_remote(payload)
+                return data.remote_access
+        return self._otp_grant()
+
+    def otp_activated(self, otp: dict) -> None:
+        """A new OTP state from the activation wizard: forget the rejections and the retry schedule."""
+        data = self.data
+        data.otp = otp
+        data.otp_rejections = 0
+        data.otp_retry_at = None
+        self._otp_required = False
+        self._remote = _Backoff()
+        self._save(data)
+
+    @property
+    def state(self) -> State:
+        if self._login_required:
+            return "login_required"
+        if self._otp_needed():
+            return "otp_required"
+        if self._oauth.retry_at or self._remote.retry_at or self.data.otp_retry_at:
+            return "degraded"  # a pending retry means the last operation failed
+        return "ok"
+
+    def next_due(self) -> datetime:
+        """When tick() next has something to do. Never earlier than a pending back-off, so tick() cannot spin."""
+        now = self._clock()
+        data = self.data
+        idle = now + timedelta(seconds=REMOTE_KEEPALIVE_S)
+        if self.state in ("login_required", "otp_required"):
+            return idle
+        due: list[datetime] = []
+        if data.remote_at is not None:  # a time later than now (clock went back) is due now
+            due.append(now if data.remote_at > now else data.remote_at + timedelta(seconds=REMOTE_KEEPALIVE_S))
+        elif data.remote_refresh is not None or data.otp is not None:
+            due.append(now)
+        else:
+            return idle  # no remote side yet: nothing to keep alive or retry
+        gates = [t for t in (self._oauth.retry_at, self._remote.retry_at) if t is not None]
+        due += gates
+        if data.otp_retry_at is not None:
+            due.append(data.otp_retry_at)
+        if not due:
+            return idle
+        return max([min(due), *gates])
+
+    def tick(self) -> None:
+        """Keepalive refresh or due retry of the remote token. Never raises."""
+        try:
+            if self.state in ("login_required", "otp_required") or self._clock() < self.next_due():
+                return
+            self.remote_token(force=True)
+        except (Transient, LoginRequired, OtpRequired) as exc:
+            log.info("PSA session tick: %s (%s)", type(exc).__name__, exc)
+        except Exception:
+            log.exception("PSA session tick failed")
+
+    def _otp_needed(self) -> bool:
+        # the rejection count is in the session file, so a third rejection survives a restart
+        return self._otp_required or self.data.otp_rejections > len(OTP_RETRY_S)
+
+    def _require_otp(self, reason: str):
+        self._otp_required = True
+        log.error("PSA remote token: OTP required (%s)", reason)
+        raise OtpRequired(f"PSA remote access needs a new OTP activation: {reason}")
+
+    def _otp_grant(self) -> str:
+        """Spend one OTP code on a password grant, if the budget and the retry schedule allow it."""
+        data = self.data
+        now = self._clock()
+        if data.otp is None:
+            return self._require_otp("no OTP state")
+        if self._otp_code is None:
+            return self._require_otp("no OTP code generator")
+        used = [u for u in data.otp_used if timedelta(0) <= now - u < _DAY]  # future stamps: clock went back
+        blocked_until = None
+        if len(used) >= OTP_BUDGET:
+            blocked_until = min(used) + _DAY
+        if data.otp_retry_at is not None and now < data.otp_retry_at:
+            blocked_until = max(blocked_until or data.otp_retry_at, data.otp_retry_at)
+        if blocked_until is not None:
+            self._remote.retry_at = blocked_until
+            log.warning("PSA remote token: no OTP code before %s (%d used in 24 h, retry at %s)",
+                        blocked_until.isoformat(), len(used), data.otp_retry_at)
+            raise Transient("PSA OTP grant not allowed yet", blocked_until)
+        try:
+            code, otp_state = self._otp_code(data.otp)
+        except ConfigException as exc:
+            return self._require_otp(type(exc).__name__)
+        data.otp_used = [*used, now]
+        data.otp = otp_state
+        self._save(data)  # the code counts as spent even if the grant never arrives
+        payload = self._remote_post("otp", {"grant_type": "password", "password": code})
+        if payload is None:
+            data.otp_rejections += 1
+            if data.otp_rejections > len(OTP_RETRY_S):
+                data.otp_retry_at = None
+                self._save(data)
+                return self._require_otp("OTP code rejected three times")
+            data.otp_retry_at = now + timedelta(seconds=OTP_RETRY_S[data.otp_rejections - 1])
+            self._remote.retry_at = data.otp_retry_at  # no refresh attempt before then: it was just rejected
+            self._save(data)
+            raise Transient("PSA rejected the OTP code", data.otp_retry_at)
+        data.otp_rejections = 0
+        data.otp_retry_at = None
+        self._apply_remote(payload)
+        return data.remote_access
+
     def _apply(self, payload: dict) -> None:
         """Store a token response and save it; the caller only gets the token afterwards. If the save fails the
         rotated tokens stay in memory (the old refresh token may already be spent) and the error propagates."""
@@ -218,8 +359,17 @@ class Session:
         numeric = isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool)
         data.oauth_expires_at = self._clock() + timedelta(seconds=expires_in) if numeric else None
         self._stale = False
-        self._failures = 0
-        self._retry_at = None
+        self._oauth = _Backoff()
+        self._save(data)
+
+    def _apply_remote(self, payload: dict) -> None:
+        """Same contract as _apply, for the remote pair."""
+        data = self.data
+        data.remote_access = payload["access_token"]
+        if isinstance(payload.get("refresh_token"), str):
+            data.remote_refresh = payload["refresh_token"]
+        data.remote_at = self._clock()
+        self._remote = _Backoff()
         self._save(data)
 
     def _post(self, name: str, body: dict, backoff: bool) -> dict:
@@ -231,12 +381,12 @@ class Session:
                                   timeout=TOKEN_TIMEOUT_S)
             status = response.status_code
             if status >= 500 or status == 429:
-                return self._transient(name, "HTTPError", status, None, None, backoff)
+                return self._transient(name, "HTTPError", status, None, None, self._oauth, backoff)
             payload = response.json()
             if not isinstance(payload, dict):
                 raise ValueError("not an object")
         except (requests.RequestException, ValueError) as exc:
-            return self._transient(name, type(exc).__name__, status, None, None, backoff)
+            return self._transient(name, type(exc).__name__, status, None, None, self._oauth, backoff)
         error, description = payload.get("error"), payload.get("error_description")
         if error == "invalid_grant" or (status in (400, 401) and error):
             log.error("PSA %s token: class=rejected status=%s error=%s description=%s", name, status, error,
@@ -245,17 +395,50 @@ class Session:
                 self._login_required = True
             raise LoginRequired(f"PSA rejected the {name} token: {error}")
         if status != 200 or not isinstance(payload.get("access_token"), str):
-            return self._transient(name, "UnexpectedAnswer", status, error, description, backoff)
+            return self._transient(name, "UnexpectedAnswer", status, error, description, self._oauth, backoff)
         log.info("PSA %s token ok: status=%s", name, status)
         return payload
 
-    def _transient(self, name: str, cls: str, status: int | None, error, description, backoff: bool):
+    def _remote_post(self, grant: str, body: dict) -> dict | None:
+        """POST to the remote token endpoint; returns the JSON of a good answer, None for invalid_grant, else
+        raises Transient (a 401 refreshes the OAuth token and retries once). OAuth errors propagate."""
+        name = f"remote {grant}"
+        url = REMOTE_URL + self.data.client_id
+        for attempt in range(2):
+            headers = {"x-introspect-realm": self.data.realm, "accept": "application/hal+json",
+                       "User-Agent": "okhttp/4.8.0", "Authorization": f"Bearer {self.access_token()}"}
+            status: int | None = None
+            try:
+                response = self._http("POST", url, json=body, headers=headers, timeout=TOKEN_TIMEOUT_S)
+                status = response.status_code
+                if status == 401 and attempt == 0:
+                    log.warning("PSA %s token: status=401, refreshing the OAuth token once", name)
+                    self.invalidate_access()
+                    continue
+                if status >= 500 or status in (401, 429):
+                    return self._transient(name, "HTTPError", status, None, None, self._remote)
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise ValueError("not an object")
+            except (requests.RequestException, ValueError) as exc:
+                return self._transient(name, type(exc).__name__, status, None, None, self._remote)
+            error, description = payload.get("error"), payload.get("error_description")
+            if error == "invalid_grant":
+                log.error("PSA %s token: class=rejected status=%s error=%s description=%s", name, status, error,
+                          description)
+                return None
+            if status != 200 or not isinstance(payload.get("access_token"), str):
+                return self._transient(name, "UnexpectedAnswer", status, error, description, self._remote)
+            log.info("PSA %s token ok: status=%s", name, status)
+            return payload
+
+    def _transient(self, name: str, cls: str, status: int | None, error, description, ladder: _Backoff,
+                   advance: bool = True):
         now = self._clock()
-        delay = BACKOFF_S[min(self._failures, len(BACKOFF_S) - 1)]
-        retry_at = now + timedelta(seconds=delay)
-        if backoff:
-            self._failures += 1
-            self._retry_at = retry_at
+        retry_at = now + timedelta(seconds=BACKOFF_S[min(ladder.failures, len(BACKOFF_S) - 1)])
+        if advance:
+            ladder.failures += 1
+            ladder.retry_at = retry_at
         log.error("PSA %s token: class=transient status=%s cause=%s error=%s description=%s",
                   name, status, cls, error, description)
         raise Transient(f"PSA {name} token failed: {cls}", retry_at)
