@@ -8,17 +8,21 @@ import Typography from '@mui/material/Typography'
 import { Link as RouterLink } from 'react-router'
 import BatteryStdIcon from '@mui/icons-material/BatteryStd'
 import BoltIcon from '@mui/icons-material/Bolt'
-import { lazy, Suspense, type ReactNode } from 'react'
+import TuneIcon from '@mui/icons-material/Tune'
+import Button from '@mui/material/Button'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { apiGet, type Activity, type BatterySample, type Consumption, type Tariff } from '../api'
 import { ActivityList } from '../components/ActivityList'
+import { DashboardGrid } from '../components/DashboardGrid'
 import { AutomationCard, BatteryBar, CableCard, HealthCard, HomeBanner, MileageCard } from '../components/PainelCards'
 import { QuickActions } from '../components/QuickActions'
 import { StatusPill } from '../components/StatusPill'
 import { TariffStrip } from '../components/TariffStrip'
-import { CardGrid, Hint, PageHeader, Section, StatCard } from '../components/ui'
+import { Hint, PageHeader, Section, StatCard } from '../components/ui'
 import { useControl } from '../components/useControl'
 import { distanceUnit, distanceValue, fmtCostPer100, fmtDistance, fmtMoney, fmtPct, fmtSpeed } from '../format'
 import { useT } from '../i18n'
+import type { WidgetId } from '../lib/dashboard'
 import { pillState } from '../lib/pill'
 import { useStatus } from '../useStatus'
 
@@ -66,6 +70,7 @@ export default function Painel() {
     refetchInterval: REFRESH,
   })
   const { run, pending, toast } = useControl()
+  const [editing, setEditing] = useState(false)
   const t = useT()
 
   if (isError) return <Alert severity="error">{t('painel.statusError')}</Alert>
@@ -77,80 +82,81 @@ export default function Painel() {
   const limitOn = status.automation.battery_limit_enabled !== false
   const subtitle = car ? (car.locked === null ? undefined : car.locked ? t('painel.locked') : t('painel.unlocked')) : t('painel.noCar')
 
+  // Every widget of the dashboard; the grid decides which are shown, where and how big (lib/dashboard.ts).
+  const widgets: Record<WidgetId, ReactNode> = {
+    battery: (
+      <Section title={t('painel.batteryRange')}>
+        <Stack direction="row" sx={{ flexWrap: 'wrap', alignItems: 'flex-end', columnGap: { xs: 3, sm: 5 }, rowGap: 1 }}>
+          <Figure value={car?.soc != null ? Math.round(car.soc) : '—'} unit="%" caption={t('car.battery')} />
+          <Figure value={car?.range_km != null ? Math.round(distanceValue(car.range_km)) : '—'} unit={distanceUnit()} caption={t('painel.range')} />
+        </Stack>
+        <Box sx={{ mt: 2 }}>
+          <BatteryBar soc={car?.soc} limit={limitOn ? status.automation.battery_limit : null} height={12} />
+        </Box>
+        <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', rowGap: 1 }}>
+          {charging ? (
+            <Chip
+              color="success"
+              icon={<BoltIcon />}
+              label={car.charge_rate_kmh ? `${t('car.charging')} · +${fmtSpeed(car.charge_rate_kmh)}` : t('car.charging')}
+            />
+          ) : (
+            <Chip variant="outlined" icon={<BatteryStdIcon />} label={t('painel.notCharging')} />
+          )}
+          <Hint sx={{ fontSize: 12 }}>{limitOn ? t('painel.limit', { pct: fmtPct(status.automation.battery_limit) }) : t('painel.noLimit')}</Hint>
+        </Stack>
+      </Section>
+    ),
+    automation: <AutomationCard status={status} tariff={tariff.data} run={run} pending={pending} />,
+    cost: <CostCard />,
+    cable: <CableCard status={status} />,
+    mileage: <MileageCard status={status} />,
+    health: <HealthCard status={status} />,
+    actions: (
+      <Section title={t('painel.quickActions')}>
+        <QuickActions car={car} run={run} pending={pending} />
+      </Section>
+    ),
+    map: (
+      <Suspense fallback={null}>
+        <CarLocation status={status} />
+      </Suspense>
+    ),
+    tariff: tariff.data ? <TariffStrip tariff={tariff.data} /> : <Section title={t('widget.tariff')}>—</Section>,
+    chart: (
+      <Section title={t('painel.battery24h')}>
+        <Suspense fallback={null}>
+          <BatteryChart samples={battery.data ?? []} />
+        </Suspense>
+      </Section>
+    ),
+    activity: (
+      <Section title={t('painel.activity')}>
+        <ActivityList items={activity.data ?? []} />
+      </Section>
+    ),
+  }
+
   return (
     <Box component="section">
-      <PageHeader title={t('nav.painel')} subtitle={subtitle} actions={pill && <StatusPill state={pill} />} />
+      <PageHeader
+        title={t('nav.painel')}
+        subtitle={subtitle}
+        actions={
+          <>
+            {pill && <StatusPill state={pill} />}
+            {!editing && (
+              <Button size="small" variant="outlined" startIcon={<TuneIcon />} onClick={() => setEditing(true)}>
+                {t('dash.customize')}
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {status.where === 'unset' && <HomeBanner positionAgeMin={status.position_age_min} />}
 
-      <Box sx={{ display: 'grid', gap: 1.75, mb: 1.75, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
-        <Box sx={{ gridColumn: { md: 'span 2' }, minWidth: 0 }}>
-          <Section title={t('painel.batteryRange')}>
-            <Stack direction="row" sx={{ flexWrap: 'wrap', alignItems: 'flex-end', columnGap: { xs: 3, sm: 5 }, rowGap: 1 }}>
-              <Figure value={car?.soc != null ? Math.round(car.soc) : '—'} unit="%" caption={t('car.battery')} />
-              <Figure value={car?.range_km != null ? Math.round(distanceValue(car.range_km)) : '—'} unit={distanceUnit()} caption={t('painel.range')} />
-            </Stack>
-            <Box sx={{ mt: 2 }}>
-              <BatteryBar soc={car?.soc} limit={limitOn ? status.automation.battery_limit : null} height={12} />
-            </Box>
-            <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', rowGap: 1 }}>
-              {charging ? (
-                <Chip
-                  color="success"
-                  icon={<BoltIcon />}
-                  label={car.charge_rate_kmh ? `${t('car.charging')} · +${fmtSpeed(car.charge_rate_kmh)}` : t('car.charging')}
-                />
-              ) : (
-                <Chip variant="outlined" icon={<BatteryStdIcon />} label={t('painel.notCharging')} />
-              )}
-              <Hint sx={{ fontSize: 12 }}>{limitOn ? t('painel.limit', { pct: fmtPct(status.automation.battery_limit) }) : t('painel.noLimit')}</Hint>
-            </Stack>
-          </Section>
-        </Box>
-        <AutomationCard status={status} tariff={tariff.data} run={run} pending={pending} />
-      </Box>
-
-      <CardGrid cols={4}>
-        <CostCard />
-        <CableCard status={status} />
-        <MileageCard status={status} />
-        <HealthCard status={status} />
-      </CardGrid>
-
-      <Box sx={{ mb: 1.75 }}>
-        <Section title={t('painel.quickActions')}>
-          <QuickActions car={car} run={run} pending={pending} />
-        </Section>
-      </Box>
-
-      {car && (
-        <Box sx={{ mb: 1.75 }}>
-          <Suspense fallback={null}>
-            <CarLocation status={status} />
-          </Suspense>
-        </Box>
-      )}
-
-      {tariff.data && (
-        <Box sx={{ mb: 1.75 }}>
-          <TariffStrip tariff={tariff.data} />
-        </Box>
-      )}
-
-      <Box sx={{ display: 'grid', gap: 1.75, gridTemplateColumns: { xs: '1fr', lg: '2fr 1fr' } }}>
-        <Box sx={{ minWidth: 0 }}>
-          <Section title={t('painel.battery24h')}>
-            <Suspense fallback={null}>
-              <BatteryChart samples={battery.data ?? []} />
-            </Suspense>
-          </Section>
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Section title={t('painel.activity')}>
-            <ActivityList items={activity.data ?? []} />
-          </Section>
-        </Box>
-      </Box>
+      <DashboardGrid widgets={widgets} editing={editing} onDone={() => setEditing(false)} />
       {toast}
     </Box>
   )

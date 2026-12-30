@@ -12,7 +12,7 @@ export function BatteryChart({ samples }: { samples: BatterySample[] }) {
   if (samples.length < 2) return <Hint sx={{ mt: 1.5 }}>{t('chart.noBatteryData')}</Hint>
   const data = samples.map((s) => ({ t: new Date(s.at).getTime(), soc: s.soc }))
   return (
-    <Box sx={{ mt: 1, height: { xs: 170, md: 210 } }} role="img" aria-label={t('chart.battery24h')}>
+    <Box className="widget-fill" sx={{ mt: 1, height: { xs: 170, md: 210 } }} role="img" aria-label={t('chart.battery24h')}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
           <defs>

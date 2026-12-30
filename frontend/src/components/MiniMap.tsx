@@ -39,7 +39,11 @@ export function MiniMap({ markers, radiusM, onPick }: Props) {
     map.current = m
     // The map may mount inside a container that is still being laid out (expanding row): re-measure once.
     const timer = window.setTimeout(() => m.invalidateSize(), 50)
+    // ...and whenever its box changes size (a resized dashboard widget); leaflet only watches the window.
+    const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => m.invalidateSize())
+    sized?.observe(el.current!)
     return () => {
+      sized?.disconnect()
       window.clearTimeout(timer)
       m.remove()
       map.current = null
@@ -88,5 +92,5 @@ export function MiniMap({ markers, radiusM, onPick }: Props) {
     }
   }, [key, radiusM, t])
 
-  return <Box ref={el} aria-label={t('map.label')} sx={{ height: { xs: 220, sm: 256 }, width: '100%', borderRadius: 2, overflow: 'hidden', zIndex: 0 }} />
+  return <Box ref={el} className="widget-fill" aria-label={t('map.label')} sx={{ height: { xs: 220, sm: 256 }, width: '100%', borderRadius: 2, overflow: 'hidden', zIndex: 0 }} />
 }

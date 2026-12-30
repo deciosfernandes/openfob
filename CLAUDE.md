@@ -154,8 +154,8 @@ HTTP-library debug logs can print the login request URL.
   (unknown keys and bad values: 422). Keep pt texts unchanged where tests assert them; add both languages per key.
 - `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`). `api/__init__`
   builds `app.state.cars` (vin -> `CarRuntime(gateway, engine, poller)`, default first; `app.state.gateway/engine/
-  poller` = default car) and resolves the car of a request from the `X-PSACC-VIN` header (missing/unknown: default
-  car; `selected_vin`, `require_car`, `require_gateway`, `require_engine`). Every car-specific endpoint (status,
+  poller` = default car) and resolves the car of a request from the `X-PSACC-VIN` header, else the car selected in
+  the stored interface preferences (what the frontend relies on), else the default car (`selected_vin`, `require_car`, `require_gateway`, `require_engine`). Every car-specific endpoint (status,
   automation, settings capacity, control, places from-car, history, battery, activity = car + global rows) is about
   the selected car; another car's charge id gives 404. `GET /api/cars` -> `[{vin, name, soc, plugged, charging,
   default}]`; `/api/setup/state` adds `vins`. With several cars, the engine's Discord messages are prefixed with the
@@ -164,6 +164,9 @@ HTTP-library debug logs can print the login request URL.
   (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges` and `/api/trips` (`limit`/`offset`, optional Azores `month=YYYY-MM`; `DELETE /api/trips/{id}` for wrong trips),
   `/api/consumption?start&end` (Azores days, default last 30; totals, charging/cost, day or month series),
   `/api/battery-health` (daily series; `car.battery_health` in status). `/api/logs?start&end&level&limit` and
+  `GET/PUT /api/ui` (`api/ui.py`, `store.UiPrefs` in `StateRow` `ui`): interface preferences shared by every browser:
+  `theme` (system|light|dark, also public in `/api/auth/state`), `selected_vin`, `dashboard` (Painel layout per screen
+  size `lg|md|sm`, items `{i, x, y, w, h}`); PUT is partial, `dashboard` merges per size (null drops a size).
   `/api/logs/download?start&end` (`api/logs.py`) read the rotating file log for the Settings "Registos" tab: entries oldest
   first, a line without a timestamp stays with the entry above, `start`/`end` are log (Azores) time to the minute. `main.py` builds the app
   (`create_app`, lazy `psacc.main:app`), serves the SPA, and enforces CSRF: mutating `/api` requests need the
@@ -173,11 +176,15 @@ HTTP-library debug logs can print the login request URL.
 ## Architecture (frontend/src)
 
 UI is Material UI (MUI v9, Emotion; no Tailwind): `theme.ts` (near-black dark / light schemes, `colorSchemeSelector:
-'class'`, user picks auto/light/dark in the sidebar car card), `styles.css` only mirrors the palette as CSS vars for
+'class'`, user picks auto/light/dark in the sidebar car card; nothing is kept in the browser but the session
+cookie: theme and selected car are saved with `PUT /api/ui`, `ThemeSync.tsx` applies the stored theme), `styles.css` only mirrors the palette as CSS vars for
 recharts/leaflet. `main.tsx`/`App.tsx` (theme, router, react-query), `api.ts` (fetch wrapper adding `X-PSACC`),
 `useStatus.ts`, `layout/` (Shell: top bar + temporary drawer below `md`, permanent drawer above; PSA banner, never on
 Definições: `otp_required` → redo SMS/PIN, `login_required` with car data → session expired, without car data → account
-not set up; Sidebar with the car card: name, SoC, range, data age, MQTT, wake-up, theme), `pages/` (Painel, Automacao and Definicoes with tabs kept in
+not set up; Sidebar with the car card: name, SoC, range, data age, MQTT, wake-up, theme), `pages/` (Painel: a grid of widgets, `components/DashboardGrid.tsx` on react-grid-layout + `lib/dashboard.ts`
+(widget catalogue, default sizes, `layoutFor`): "Personalizar" opens edit mode to drag, resize, remove and add
+widgets; the layout of the screen size being edited is saved on the server, a size never arranged is derived from the
+desktop one; Automacao and Definicoes with tabs kept in
 `?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones), `components/`
 (`ui.tsx` shared primitives: PageHeader, Section, StatCard, CardGrid, Segmented, ConfirmButton, Hint; TariffEditor,
 SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers), `format.ts`
