@@ -40,6 +40,7 @@ class NotificationType:
 NOTIFICATION_TYPES: tuple[NotificationType, ...] = (
     NotificationType("psa_auth", "failures", True),
     NotificationType("mqtt", "failures", True),
+    NotificationType("no_data", "failures", True),
     NotificationType("command_failed", "failures", True),
     NotificationType("charge_started", "charge", True),
     NotificationType("charge_ended", "charge", True),

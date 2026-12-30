@@ -29,7 +29,7 @@ def test_send_posts_content(post):
 
 def test_defaults():
     on = {k for k, v in notification_settings(AppConfig()).items() if v}
-    assert on == {"psa_auth", "mqtt", "command_failed", "charge_started", "charge_ended"}
+    assert on == {"psa_auth", "mqtt", "no_data", "command_failed", "charge_started", "charge_ended"}
     assert list(notification_settings(AppConfig())) == [t.key for t in NOTIFICATION_TYPES]
 
 

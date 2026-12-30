@@ -412,6 +412,15 @@ CATALOGUE: dict[str, dict[str, str]] = {
         "pt": "📡 PSACC: ligação MQTT à PSA em baixo há mais de 15 min; os comandos ao carro podem falhar.",
         "en": "📡 PSACC: MQTT connection to PSA down for over 15 min; commands to the car may fail.",
     },
+    "alert.psa_otp": {
+        "pt": "🔑 PSACC: a PSA pede nova validação. Refaça só o SMS e o PIN em Definições.",
+        "en": "🔑 PSACC: PSA needs a new validation. Redo only the SMS and PIN in Settings.",
+    },
+    "alert.psa_restored": {"pt": "✅ PSACC: ligação à PSA reposta.", "en": "✅ PSACC: PSA connection restored."},
+    "alert.no_data": {
+        "pt": "⚠️ PSACC: sem dados da PSA há {hours} h.",
+        "en": "⚠️ PSACC: no data from PSA for {hours} h.",
+    },
     # Controlo page commands
     "control.failed": {"pt": "O comando falhou: {name}", "en": "Command failed: {name}"},
     "control.charge_requested": {
@@ -449,6 +458,11 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "notif.mqtt.description": {
         "pt": "A ligação MQTT à PSA está em baixo há mais de 15 minutos.",
         "en": "The MQTT connection to PSA has been down for more than 15 minutes.",
+    },
+    "notif.no_data.label": {"pt": "Sem dados da PSA", "en": "No data from PSA"},
+    "notif.no_data.description": {
+        "pt": "Não há leituras bem-sucedidas da PSA há mais de 6 horas.",
+        "en": "There has been no successful read from PSA for more than 6 hours.",
     },
     "notif.command_failed.label": {"pt": "Comando falhado", "en": "Command failed"},
     "notif.command_failed.description": {

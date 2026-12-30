@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TypeVar
 
 from psacc.gateway import CarSnapshot, merge_mqtt_event, snapshot_from_status
+from psacc.i18n import t
 from psacc.psa import commands
 from psacc.psa.commands import Command
 from psacc.psa.constants import DEFAULT_PRECONDITIONING_PROGRAM
@@ -33,8 +34,15 @@ DUPLICATE_S = 5  # the same command kind for the same car within this is refused
 RESEND_MAX_AGE_S = 30  # a command answered "token expired" is re-sent only while younger than this
 # mqtt reports the lock state as an int; only these two values have been observed on real cars
 MQTT_DOORS_LOCKING_STATE = {1: True, 3: False}  # 1 = Locked, 3 = Unlocked
+MQTT_DOWN_ALERT_AFTER = timedelta(minutes=15)
+NO_DATA_ALERT_AFTER = timedelta(hours=6)
+HEARTBEAT_EVERY = timedelta(hours=1)
+_AUTH_STATES = ("login_required", "otp_required")
+_AUTH_ALERT = {"login_required": "alert.psa_auth", "otp_required": "alert.psa_otp"}
 _SESSION_ERRORS = (Transient, LoginRequired, OtpRequired)
 _STOP = object()
+
+Notifier = Callable[[str, str], None]  # (notification kind, message)
 
 
 class AccountBusy(RuntimeError):
@@ -79,11 +87,13 @@ class Account:
     fires them after ``connect()``, which the owner calls once started.
     """
 
-    def __init__(self, session: Session, rest: PsaRest, mqtt: MqttLink, clock: Callable[[], datetime] = utcnow):
+    def __init__(self, session: Session, rest: PsaRest, mqtt: MqttLink, clock: Callable[[], datetime] = utcnow,
+                 notifier: Notifier | None = None):
         self._session = session
         self._rest = rest
         self._mqtt = mqtt
         self._clock = clock
+        self._notifier = notifier
         self._inbox: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._stopped = threading.Event()
@@ -104,6 +114,13 @@ class Account:
         self._connect_failures = 0
         self._connect_retry_at: datetime | None = None
         self._connect_wait_state: str | None = None  # login_required / otp_required: wait until it changes
+        # health (owner thread only)
+        self._started_at = clock()
+        self._auth_episode: str | None = None  # the state that was last alerted; set until "ok" restores
+        self._mqtt_ref: datetime | None = self._started_at
+        self._mqtt_alerted = False
+        self._no_data_alerted = False
+        self._next_heartbeat = self._started_at + HEARTBEAT_EVERY
 
     # --- lifecycle ------------------------------------------------------------------------------------------------
 
@@ -230,7 +247,62 @@ class Account:
         self._guard(lambda: self._health(now))
 
     def _health(self, now: datetime) -> None:
-        """Health checks (added later)."""
+        """Honest alerts, once per episode, and an hourly heartbeat. No I/O besides the notifier call."""
+        state = self._session.state
+        mqtt_up = self._mqtt.connected()
+        self._check_auth(state)
+        self._check_mqtt(state, mqtt_up, now)
+        last_ok = self._check_no_data(state, now)
+        if self._next_heartbeat > now + HEARTBEAT_EVERY:  # the clock went back
+            self._next_heartbeat = now + HEARTBEAT_EVERY
+        if now >= self._next_heartbeat:
+            self._next_heartbeat = now + HEARTBEAT_EVERY
+            age = "never" if last_ok is None else int(max((now - last_ok).total_seconds(), 0) // 60)
+            logger.info("account alive state=%s mqtt=%s last_rest_ok=%s", state, mqtt_up, age)
+
+    def _alert(self, kind: str, key: str, **params) -> None:
+        """Send the text (read now, the language is a user setting); a failing notifier never reaches the loop."""
+        if self._notifier is None:
+            return
+        try:
+            self._notifier(kind, t(key, **params))
+        except Exception as exc:
+            logger.warning("PSA account: alert %s failed (%s)", kind, type(exc).__name__)
+
+    def _check_auth(self, state: str) -> None:
+        if state in _AUTH_STATES:
+            if state != self._auth_episode:
+                self._auth_episode = state
+                self._alert("psa_auth", _AUTH_ALERT[state])
+        elif state == "ok" and self._auth_episode is not None:  # "degraded" neither opens nor closes an episode
+            self._auth_episode = None
+            self._alert("psa_auth", "alert.psa_restored")
+
+    def _check_mqtt(self, state: str, mqtt_up: bool, now: datetime) -> None:
+        """The reference time is the account start or the last pass that saw mqtt up (or that left an auth state)."""
+        if mqtt_up:
+            self._mqtt_ref, self._mqtt_alerted = now, False
+        elif state in _AUTH_STATES:  # no session, no mqtt: the auth alert says what to do; the timer restarts later
+            self._mqtt_ref = None
+        else:
+            if self._mqtt_ref is None:
+                self._mqtt_ref = now
+            if not self._mqtt_alerted and now - self._mqtt_ref >= MQTT_DOWN_ALERT_AFTER:
+                self._mqtt_alerted = True
+                self._alert("mqtt", "alert.mqtt")
+
+    def _check_no_data(self, state: str, now: datetime) -> datetime | None:
+        """Watchdog over the cars' last successful REST read; returns the freshest one (None: never)."""
+        vins = [v.get("vin") for v in self._session.data.vehicles]
+        freshest = max((self._last_rest_ok[v] for v in vins if v in self._last_rest_ok), default=None)
+        ages = [max((now - self._last_rest_ok.get(v, self._started_at)).total_seconds(), 0) for v in vins]
+        limit = NO_DATA_ALERT_AFTER.total_seconds()
+        if not ages or max(ages) < limit:
+            self._no_data_alerted = False
+        elif not self._no_data_alerted and state not in _AUTH_STATES:
+            self._no_data_alerted = True
+            self._alert("no_data", "alert.no_data", hours=int(max(ages) // 3600))
+        return freshest
 
     def _maybe_connect(self) -> None:
         if self._mqtt_started:
