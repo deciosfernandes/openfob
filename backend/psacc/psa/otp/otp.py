@@ -408,21 +408,21 @@ class OtpServerError(Exception):
 
 @contextmanager
 def _server_failures():
+    """Everything the network phase raises except the old object's own ConfigException is a passing server failure
+    (a wrong OtpServerError only delays; a wrong ConfigException would ask the owner to redo SMS/PIN)."""
     try:
         yield
-    except (requests.RequestException, ElT.ParseError) as ex:
+    except ConfigException:
+        raise
+    except Exception as ex:  # pylint: disable=broad-except
         raise OtpServerError(type(ex).__name__) from ex
-    except ValueError as ex:
-        if str(ex) != BAD_RESPONSE:  # the one ValueError of Otp.request
-            raise
-        raise OtpServerError(BAD_RESPONSE) from ex
 
 
 def activate(sms_code: str, pin: str, previous: dict | None = None) -> dict:
     """`new_otp_session` without the pickle file: the activated state as a plain dict (network calls).
 
     ConfigException: activation refused; OtpServerError: the server could not be reached or understood."""
-    device_id = (previous or {}).get("device_id")
+    device_id = previous.get("device_id") if isinstance(previous, dict) else None
     otp = Otp("bb8e981582b0f31353108fb020bead1c", **({"device_id": device_id} if device_id else {}))
     otp.smsCode = sms_code
     otp.codepin = pin
@@ -444,11 +444,8 @@ def generate_code(state: dict) -> tuple[str, dict]:
         raise
     except (KeyError, TypeError, AttributeError, ValueError) as ex:
         raise ConfigException(f"OTP state unusable: {type(ex).__name__}") from ex
-    try:
-        with _server_failures():
-            code = otp.get_otp_code()
-    except (KeyError, TypeError, AttributeError, ValueError) as ex:
-        raise ConfigException(f"OTP state unusable: {type(ex).__name__}") from ex
+    with _server_failures():
+        code = otp.get_otp_code()
     if code is None:
         raise ConfigException("Can't get otp code (code is None)")
     return code, otp.to_dict()

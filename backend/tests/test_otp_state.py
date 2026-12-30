@@ -163,3 +163,46 @@ def test_activate_server_failure_is_server_error(monkeypatch):
     monkeypatch.setattr(Otp, "request", _bad_response)
     with pytest.raises(OtpServerError):
         activate("sms", "4321")
+
+
+class _Reply:
+    def __init__(self, text):
+        self.text = text
+
+
+@pytest.mark.parametrize("body", ["", "<html>502</html>"])
+@pytest.mark.parametrize("call", ["generate", "activate"])
+def test_non_xml_body_is_server_error(monkeypatch, body, call):
+    monkeypatch.setattr(otp_module.requests, "get", lambda *a, **k: _Reply(body))
+    with pytest.raises(OtpServerError):
+        if call == "generate":
+            generate_code(make_activated_otp().to_dict())
+        else:
+            activate("sms", "4321")
+
+
+@pytest.mark.parametrize("answer", [{}, {"err": "OK"}, {"err": "OK", "Kiw": "00"}])
+@pytest.mark.parametrize("call", ["generate", "activate"])
+def test_malformed_setup_answer_is_server_error(monkeypatch, answer, call):
+    monkeypatch.setattr(Otp, "request", lambda self, param, setup=False: answer)
+    with pytest.raises(OtpServerError):
+        if call == "generate":
+            generate_code(make_activated_otp().to_dict())
+        else:
+            activate("sms", "4321")
+
+
+def test_old_object_config_exception_passes_through(monkeypatch):
+    def start(self):
+        raise ConfigException({"err": "NOK"})
+
+    monkeypatch.setattr(Otp, "activation_start", start)
+    with pytest.raises(ConfigException):
+        generate_code(make_activated_otp().to_dict())
+
+
+def test_activate_ignores_previous_that_is_not_a_dict(monkeypatch):
+    monkeypatch.setattr(Otp, "activation_start", lambda self: True)
+    monkeypatch.setattr(Otp, "activation_finalyze", lambda self, random_bytes=None: Otp.OK)
+    state = activate("sms", "4321", "x")
+    assert state["smsCode"] == "sms"
