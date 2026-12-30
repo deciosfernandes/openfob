@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from psacc.psa import commands
-from psacc.psa.account import MIN_FORCED_REFRESH_S, Account, AccountBusy
+from psacc.psa.account import DUPLICATE_S, MIN_FORCED_REFRESH_S, Account, AccountBusy
 from psacc.psa.constants import REMOTE_URL, realm_info
 from psacc.psa.rest import BASE_URL, PsaRest
 from psacc.psa.session import BACKOFF_S, LoginRequired, Session, Transient
@@ -252,6 +252,32 @@ def test_response_codes_are_logged_with_the_command_kind(make, caplog):
     messages = [r.getMessage() for r in caplog.records]
     assert any("lock accepted" in m for m in messages)
     assert any("horn failed: 300 busy" in m for m in messages)
+
+
+def test_commands_and_reads_never_log_the_vin_or_the_customer_id(make, caplog):
+    env = make()
+    caplog.set_level(logging.DEBUG, logger="psacc")
+    assert env.account.send(commands.wakeup("VIN1")) is True
+    cid = payload(env.mqtt.published[-1])["correlation_id"]
+    env.mqtt.fire_message(RESPONSES, {"return_code": "0", "correlation_id": cid})  # accepted
+    assert env.account.send(commands.charge("VIN1", 0, 10, "defer")) is True
+    env.mqtt.fire_message(RESPONSES, {"return_code": "300", "reason": "busy"})  # failed
+    assert env.account.send(commands.charge("VIN1", 0, 10, "defer")) is False  # duplicate: not sent
+    env.account.read("VIN1", wake=True)
+    env.clock.advance(DUPLICATE_S)
+    assert env.account.send(commands.charge("VIN0", 0, 10, "charge")) is True
+    env.mqtt.fire_message(RESPONSES, {"return_code": "400"})  # token expired: re-sent
+    settle(env.account)
+    env.mqtt.fire_disconnect(0)
+    settle(env.account)
+    assert env.account.send(commands.charge("VIN1", 0, 10, "charge")) is False  # mqtt down: not sent
+    env.account.read("VIN1", wake=True)
+    settle(env.account)
+    secrets = ("VIN0", "VIN1", "AP-123", commands.mqtt_customer_id(env.session.data))
+    loud = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert any("accepted" in m for m in loud) and any("failed" in m for m in loud)
+    assert any("not sent" in m for m in loud) and any("sent again" in m for m in loud)
+    assert not [m for m in loud if any(s in m for s in secrets)]
 
 
 def test_disconnect_rc7_refreshes_remote_token_and_sets_it(make):

@@ -114,7 +114,8 @@ def test_other_errors_do_not_alert_and_do_not_raise():
     assert notifier.alerts == [] and engine.statuses == []
 
 
-def test_mqtt_push_handled_on_poller_thread_and_stop_is_prompt():
+def test_mqtt_push_handled_on_poller_thread_and_stop_is_prompt(tmp_path):
+    store.init_db(f"sqlite:///{tmp_path / 'psacc.db'}")  # a real poller thread: no shared in-memory connection
     clock = Clock(THU_0648)  # frozen: after the first run the poller just waits
     poller, gateway, engine, _ = make(clock)
     poller.start()

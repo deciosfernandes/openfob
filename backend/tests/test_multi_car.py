@@ -27,6 +27,12 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("PSACC_FAKE", raising=False)
 
 
+def file_db() -> str:
+    """A file database under the test's data dir: the app's pollers run on their own threads, and an in-memory
+    database (StaticPool) would share one connection between them and the request thread."""
+    return f"sqlite:///{settings.DATA_DIR / 'psacc.db'}"
+
+
 def two_cars() -> dict[str, FakeGateway]:
     return {
         "VINA": FakeGateway(dataclasses.replace(default_snapshot("VINA"), soc=70.0), name="Peugeot e-208"),
@@ -42,7 +48,7 @@ def gateways():
 
 @pytest.fixture
 def client(gateways):
-    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 200
         yield c
 
@@ -136,7 +142,7 @@ def test_cars_lists_every_car_default_first(client):
 
 
 def test_cars_requires_login(gateways):
-    with TestClient(create_app("sqlite://", lambda: gateways)) as c:
+    with TestClient(create_app(file_db(), lambda: gateways)) as c:
         assert c.get("/api/cars").status_code == 401
 
 
@@ -228,7 +234,7 @@ def test_car_messages_are_prefixed_with_the_car_name(client):
 
 def test_fake_mode_has_two_cars(monkeypatch):
     monkeypatch.setenv("PSACC_FAKE", "1")
-    with TestClient(create_app("sqlite://", None), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), None), headers={CSRF_HEADER: "1"}) as c:
         c.post("/api/auth/setup", json={"password": PASSWORD})
         cars = c.get("/api/cars").json()
         assert [x["vin"] for x in cars] == ["FAKEVIN1", "FAKEVIN2"]
@@ -271,7 +277,7 @@ def test_shutdown_stops_the_shared_account_once():
     account = StopCountingAccount()
     gateways = {"VINA": PsaGateway(account, "VINA"), "VINB": PsaGateway(account, "VINB"), "VINC": FakeGateway(
         default_snapshot("VINC"))}  # a gateway without an account is skipped
-    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
         assert list(c.app.state.cars) == ["VINA", "VINB", "VINC"]
         assert account.stops == 0
     assert account.stops == 1
@@ -289,7 +295,7 @@ def test_failed_start_stops_the_new_account_and_leaves_no_cars(monkeypatch):
         return built[-1]
 
     monkeypatch.setattr(api, "Engine", engine)
-    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
         assert account.stops == 1
         assert c.app.state.cars == {} and c.app.state.gateway is None and c.app.state.poller is None
         assert not [t for t in threading.enumerate() if t.name.startswith("poller-")]
@@ -305,7 +311,7 @@ def test_previous_account_is_stopped_before_the_factory_builds_the_next():
         accounts.append(StopCountingAccount())
         return {"VINA": PsaGateway(accounts[-1], "VINA")}
 
-    with TestClient(create_app("sqlite://", factory), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), factory), headers={CSRF_HEADER: "1"}) as c:
         api.start_car(c.app)
         assert previous_stopped == [True, True] and accounts[0].stops == 1 and accounts[1].stops == 0
 
@@ -322,7 +328,7 @@ def test_auth_episode_is_carried_from_the_stopped_account_to_the_next_build(monk
         return None if account is None else {"VINA": PsaGateway(account, "VINA")}
 
     monkeypatch.setattr(setup_flow, "load_gateways", load_gateways)
-    with TestClient(create_app("sqlite://", None), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), None), headers={CSRF_HEADER: "1"}) as c:
         api.start_car(c.app)  # stops the first account, the build yields no cars
         assert c.app.state.cars == {}
         api.start_car(c.app)  # nothing was stopped in between: the value is kept
@@ -337,7 +343,7 @@ def _boom():
 def test_shutdown_goes_on_when_a_poller_stop_raises():
     account = StopCountingAccount()
     gateways = {"VINA": PsaGateway(account, "VINA"), "VINB": PsaGateway(account, "VINB")}
-    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
         first, second = c.app.state.cars["VINA"], c.app.state.cars["VINB"]
         real_stop = first.poller.stop
         first.poller.stop = _boom
@@ -364,6 +370,6 @@ def test_failed_start_cleanup_goes_on_when_an_engine_close_raises(monkeypatch):
         return built[-1]
 
     monkeypatch.setattr(api, "Engine", engine)
-    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+    with TestClient(create_app(file_db(), lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
         assert account.stops == 1 and account.timeouts == [api.SWAP_STOP_TIMEOUT_S]
         assert c.app.state.cars == {} and c.app.state.gateway is None and c.app.state.poller is None

@@ -52,7 +52,7 @@ def set_locale(**kw) -> None:
 
 @pytest.fixture
 def client():
-    app = create_app(db_url="sqlite://", gateway_factory=FakeGateway)
+    app = create_app(db_url=None, gateway_factory=FakeGateway)  # a file database under the data dir: a poller runs
     with TestClient(app, headers={CSRF_HEADER: "1"}) as c:
         yield c
 

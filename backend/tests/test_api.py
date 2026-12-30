@@ -25,7 +25,9 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("PSACC_STATIC_DIR", raising=False)
 
 
-def make_client(gateway_factory=FakeGateway, csrf=True, db_url="sqlite://") -> TestClient:
+def make_client(gateway_factory=FakeGateway, csrf=True, db_url=None) -> TestClient:
+    """The app on a file database under the test's data dir (db_url None): its poller threads must not share the
+    single connection of an in-memory database with the request thread."""
     headers = {CSRF_HEADER: "1"} if csrf else {}
     return TestClient(create_app(db_url=db_url, gateway_factory=gateway_factory), headers=headers)
 
