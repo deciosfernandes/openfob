@@ -136,7 +136,7 @@ def test_login_with_code_clears_login_required_and_saves():
     with pytest.raises(LoginRequired):
         s.access_token()
     s.login_with_code("code", "verifier", "mymap://oauth2redirect/pt")
-    assert http.calls[1][2]["data"] == {"grant_type": "authorization_code", "code": "code", "scope": "openid profile",
+    assert http.calls[1][2]["data"] == {"grant_type": "authorization_code", "code": "code",
                                         "redirect_uri": "mymap://oauth2redirect/pt", "code_verifier": "verifier"}
     assert saved[-1].oauth_refresh == "r2"
     assert s.access_token() == "a2"
@@ -161,3 +161,42 @@ def test_log_lines_never_contain_tokens(caplog):
     for secret in ("r1", "a2", "r2"):
         assert secret not in caplog.text
     assert "invalid_grant" in caplog.text
+
+
+def test_rejected_code_is_not_sticky_and_keeps_tokens():
+    s, http, saved, _ = build([resp(400, {"error": "invalid_grant"}), resp(200, GOOD)],
+                              oauth_access="a1", oauth_expires_at=T0 + timedelta(minutes=10))
+    with pytest.raises(LoginRequired):
+        s.login_with_code("bad", "v", "u")
+    assert saved == [] and s.data.oauth_refresh == "r1"
+    assert s.access_token() == "a1"
+    s.invalidate_access()
+    assert s.access_token() == "a2"  # refreshes normally
+
+
+def test_no_refresh_token_is_login_required_without_http():
+    s, http, _, _ = build([], oauth_refresh=None)
+    for _ in range(2):
+        with pytest.raises(LoginRequired):
+            s.access_token()
+    assert http.calls == []
+
+
+def test_transient_log_names_class_and_status(caplog):
+    caplog.set_level(logging.INFO)
+    s, _, _, _ = build([resp(503, "x"), requests.Timeout()])
+    with pytest.raises(Transient):
+        s.access_token()
+    assert "class=transient" in caplog.text and "status=503" in caplog.text and "ValueError" not in caplog.text
+    s2, _, _, _ = build([requests.Timeout()])
+    with pytest.raises(Transient):
+        s2.access_token()
+    assert "Timeout" in caplog.text
+
+
+def test_rejection_log_class(caplog):
+    caplog.set_level(logging.INFO)
+    s, _, _, _ = build([resp(400, {"error": "invalid_grant"})])
+    with pytest.raises(LoginRequired):
+        s.access_token()
+    assert "class=rejected" in caplog.text

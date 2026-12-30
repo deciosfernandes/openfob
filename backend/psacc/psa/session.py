@@ -201,7 +201,7 @@ class Session:
         self._stale = True
 
     def login_with_code(self, code: str, code_verifier: str, redirect_uri: str) -> None:
-        body = {"grant_type": "authorization_code", "code": code, "scope": SCOPE,
+        body = {"grant_type": "authorization_code", "code": code,
                 "redirect_uri": redirect_uri, "code_verifier": code_verifier}
         payload = self._post("code", body, backoff=False)
         self._login_required = False
@@ -231,7 +231,7 @@ class Session:
                                   timeout=TOKEN_TIMEOUT_S)
             status = response.status_code
             if status >= 500 or status == 429:
-                raise ValueError("server")
+                return self._transient(name, "HTTPError", status, None, None, backoff)
             payload = response.json()
             if not isinstance(payload, dict):
                 raise ValueError("not an object")
@@ -239,8 +239,10 @@ class Session:
             return self._transient(name, type(exc).__name__, status, None, None, backoff)
         error, description = payload.get("error"), payload.get("error_description")
         if error == "invalid_grant" or (status in (400, 401) and error):
-            log.error("PSA %s token rejected: status=%s error=%s description=%s", name, status, error, description)
-            self._login_required = True
+            log.error("PSA %s token: class=rejected status=%s error=%s description=%s", name, status, error,
+                      description)
+            if backoff:  # a refresh rejection ends the session; a mistyped login code does not
+                self._login_required = True
             raise LoginRequired(f"PSA rejected the {name} token: {error}")
         if status != 200 or not isinstance(payload.get("access_token"), str):
             return self._transient(name, "UnexpectedAnswer", status, error, description, backoff)
@@ -254,6 +256,6 @@ class Session:
         if backoff:
             self._failures += 1
             self._retry_at = retry_at
-        log.error("PSA %s token failed (will retry): class=%s status=%s error=%s description=%s",
-                  name, cls, status, error, description)
+        log.error("PSA %s token: class=transient status=%s cause=%s error=%s description=%s",
+                  name, status, cls, error, description)
         raise Transient(f"PSA {name} token failed: {cls}", retry_at)
