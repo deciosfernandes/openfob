@@ -65,6 +65,17 @@ def start(monkeypatch, credentials=None, code=CODE):
     return setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT")
 
 
+def test_start_login_says_when_the_login_page_rejected_the_credentials(monkeypatch):
+    monkeypatch.setattr(setup_flow, "fetch_app_credentials", lambda *a: creds())
+
+    def rejected(*a):
+        raise HeadlessOAuthError("Authentication failed: ['page text']", "u", "<html>", [], rejected=True)
+    monkeypatch.setattr(setup_flow, "get_oauth_code_headless", rejected)
+    result = setup_flow.start_login("com.psa.mym.mypeugeot", "a@b.pt", "pw", "PT")
+    assert result.ok is False and result.manual_url  # the manual way stays open
+    assert "recusou o email ou a palavra-passe" in result.error and "page text" not in result.error
+
+
 def test_start_login_headless_failure_returns_manual_url_and_keeps_the_pending_login(monkeypatch):
     result = start(monkeypatch, code=None)
     assert result.ok is False and "HeadlessOAuthError" in result.error and "boom" not in result.error

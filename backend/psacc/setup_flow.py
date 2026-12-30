@@ -99,6 +99,7 @@ def start_login(app_name: str, email: str, password: str, country: str) -> Login
     except Exception as ex:  # messages may embed page/response bodies or credentials: keep only the type
         logger.warning("headless oauth failed: %s", type(ex).__name__)
         error = (t("setup.psa_unreachable") if isinstance(ex, Transient)
+                 else t("setup.login_rejected") if getattr(ex, "rejected", False)
                  else t("setup.headless_failed", error=type(ex).__name__))
         return LoginResult(ok=False, manual_url=auth_url, error=error)
     return LoginResult(ok=True)

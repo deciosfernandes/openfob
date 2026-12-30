@@ -256,6 +256,10 @@ CATALOGUE: dict[str, dict[str, str]] = {
         "en": "login setup failed ({error})",
     },
     "setup.headless_failed": {"pt": "login automático falhou ({error})", "en": "automatic login failed ({error})"},
+    "setup.login_rejected": {
+        "pt": "a página de login da PSA recusou o email ou a palavra-passe: volte atrás e confirme-os",
+        "en": "the PSA login page rejected the email or the password: go back and check them",
+    },
     "setup.sms_failed": {"pt": "Não foi possível pedir o SMS ({error})", "en": "Could not request the SMS ({error})"},
     "setup.otp_failed": {"pt": "Não foi possível ativar o OTP ({error})", "en": "Could not activate the OTP ({error})"},
     "setup.psa_unreachable": {

@@ -39,8 +39,9 @@ TIMEOUT_MS = 60_000
 class HeadlessOAuthError(Exception):
     """Exception raised when headless OAuth fails, carrying debug info."""
 
-    def __init__(self, message, url, html, logs, screenshot=None):  # pylint: disable=R0913,R0917
+    def __init__(self, message, url, html, logs, screenshot=None, rejected=False):  # pylint: disable=R0913,R0917
         super().__init__(message)
+        self.rejected = rejected  # the login page itself showed an error (wrong email or password, usually)
         self.url = url
         self.html = html
         self.logs = logs
@@ -187,7 +188,7 @@ def _run_headless_oauth(auth_url: str, email: str, password: str,  # pylint: dis
             raise HeadlessOAuthError(
                 form_error or "Headless OAuth failed: could not capture authorization code.",
                 url=page.url, html=page.content(), logs=console_logs,
-                screenshot=screenshot_b64
+                screenshot=screenshot_b64, rejected=form_error is not None
             ) from e
         finally:
             if headless:
