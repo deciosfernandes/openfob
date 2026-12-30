@@ -67,9 +67,11 @@ def logged(client):
 
 
 def test_auth_state_exposes_language_only(client):
-    assert client.get("/api/auth/state").json() == {"configured": False, "logged_in": False, "language": "pt"}
+    assert client.get("/api/auth/state").json() == {
+        "configured": False, "logged_in": False, "language": "pt", "theme": "system"}
     set_locale(language="en", currency="GBP")
-    assert client.get("/api/auth/state").json() == {"configured": False, "logged_in": False, "language": "en"}
+    assert client.get("/api/auth/state").json() == {
+        "configured": False, "logged_in": False, "language": "en", "theme": "system"}
 
 
 def test_setup_stores_language_with_default_locale(client):

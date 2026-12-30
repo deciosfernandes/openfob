@@ -5,7 +5,7 @@ import secrets
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import inspect, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
@@ -387,6 +387,32 @@ def recent_activity(limit: int = 50, vin: str | None = None) -> list[Activity]:
             q = q.where(or_(ActivityRow.vin == vin, ActivityRow.vin.is_(None)))
         rows = s.exec(q.order_by(ActivityRow.at.desc(), ActivityRow.id.desc()).limit(limit)).all()
         return [Activity(at=_utc(r.at), kind=r.kind, message=r.message, source=r.source) for r in rows]
+
+
+class DashboardItem(BaseModel):
+    """One widget of the Painel grid, in grid units (the frontend owns what the ids mean)."""
+    model_config = ConfigDict(extra="forbid")
+    i: str = Field(pattern=r"^[a-z0-9_-]{1,40}$")
+    x: int = Field(ge=0, le=100)
+    y: int = Field(ge=0, le=10_000)
+    w: int = Field(ge=1, le=100)
+    h: int = Field(ge=1, le=100)
+
+
+class UiPrefs(BaseModel):
+    """Interface preferences, shared by every browser of this single-user app (nothing is kept in the browser).
+    ``dashboard``: the Painel layout per screen size; a missing size is derived by the frontend."""
+    theme: Literal["system", "light", "dark"] = "system"
+    selected_vin: str | None = None
+    dashboard: dict[Literal["lg", "md", "sm"], list[DashboardItem]] = {}
+
+
+def get_ui() -> UiPrefs:
+    return _get_state("ui", UiPrefs) or UiPrefs()
+
+
+def set_ui(prefs: UiPrefs) -> None:
+    _set_state("ui", prefs)
 
 
 def _get_state(key: str, model):

@@ -156,6 +156,15 @@ def test_default_car_follows_stored_vin(gateways, tmp_path):
         assert c.app.state.gateway is gateways["VINB"]
 
 
+def test_the_stored_selection_picks_the_car_when_no_header_names_one(client):
+    assert client.put("/api/ui", json={"selected_vin": "VINB"}).json()["selected_vin"] == "VINB"
+    assert client.get("/api/status").json()["vin"] == "VINB"
+    assert client.get("/api/status", headers={"X-PSACC-VIN": "VINA"}).json()["vin"] == "VINA"  # the header wins
+    assert client.put("/api/ui", json={"selected_vin": "NOPE"}).status_code == 422  # not one of the cars
+    assert client.put("/api/ui", json={"selected_vin": None}).json()["selected_vin"] is None
+    assert client.get("/api/status").json()["vin"] == "VINA"  # back to the default car
+
+
 def test_header_selects_car_for_status_and_automation(client):
     assert client.get("/api/status").json()["vin"] == "VINA"
     assert client.get("/api/status", headers=car_b()).json()["vin"] == "VINB"

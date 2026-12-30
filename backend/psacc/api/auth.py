@@ -35,9 +35,10 @@ class PasswordChangeIn(BaseModel):
 
 @router.get("/state")
 def auth_state(request: Request) -> dict:
-    """Public: the login screen renders in the stored language before anyone signs in."""
+    """Public: the login screen renders in the stored language and theme before anyone signs in."""
     cfg = store.get_config()
-    return {"configured": cfg.password_hash is not None, "logged_in": is_logged_in(request), "language": cfg.language}
+    return {"configured": cfg.password_hash is not None, "logged_in": is_logged_in(request), "language": cfg.language,
+            "theme": store.get_ui().theme}
 
 
 @router.post("/setup")

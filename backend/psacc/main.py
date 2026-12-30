@@ -29,6 +29,7 @@ from .api import logs as logs_api
 from .api import places as places_api
 from .api import setup as setup_api
 from .api import status as status_api
+from .api import ui as ui_api
 from .fake_gateway import FakeGateway, default_snapshot
 from .i18n import t
 from .auth import LoginRateLimiter, require_login
@@ -129,7 +130,7 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
 
     app.include_router(auth_api.router)
     for module in (status_api, automation_api, control_api, setup_api, places_api, history_api,
-                   logs_api):
+                   logs_api, ui_api):
         app.include_router(module.router, dependencies=[_login_required])
 
     static_dir = os.environ.get("PSACC_STATIC_DIR")

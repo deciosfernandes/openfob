@@ -265,14 +265,15 @@ def init_state(app: FastAPI, gateway_factory: GatewayFactory, notifier) -> None:
 
 
 def selected_vin(request: Request) -> str | None:
-    """The car the request is about: the ``X-PSACC-VIN`` header when it names a known car, else the default car
+    """The car the request is about: the ``X-PSACC-VIN`` header when it names a known car, else the car selected
+    in the stored interface preferences (``store.get_ui().selected_vin``, set by the car picker), else the default car
     (None: no car configured). Known cars are the running ones and, without a runtime, the stored ones."""
     state = request.app.state
     cfg = store.get_config()
     known = list(state.cars) or cfg.vins or ([cfg.vin] if cfg.vin else [])
-    vin = request.headers.get(VIN_HEADER)
-    if vin in known:
-        return vin
+    for vin in (request.headers.get(VIN_HEADER), store.get_ui().selected_vin):
+        if vin in known:
+            return vin
     return state.default_vin or store.default_vin()
 
 

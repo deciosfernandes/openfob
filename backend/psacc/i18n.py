@@ -256,6 +256,7 @@ CATALOGUE: dict[str, dict[str, str]] = {
         "en": "login setup failed ({error})",
     },
     "setup.headless_failed": {"pt": "login automático falhou ({error})", "en": "automatic login failed ({error})"},
+    "ui.unknown_car": {"pt": "Carro desconhecido", "en": "Unknown car"},
     "setup.login_rejected": {
         "pt": "a página de login da PSA recusou o email ou a palavra-passe: volte atrás e confirme-os",
         "en": "the PSA login page rejected the email or the password: go back and check them",
