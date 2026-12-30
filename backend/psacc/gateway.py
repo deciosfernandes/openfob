@@ -182,12 +182,7 @@ class PsaGateway:
             raise RuntimeError("PSA status unavailable") from exc
 
     def _send(self, cmd: commands.Command) -> bool:
-        from psacc.psa.account import AccountBusy
-
-        try:
-            return self.account.send(cmd)
-        except AccountBusy:
-            return False
+        return self.account.send(cmd)  # Account.send never raises (AccountBusy included: logged, False)
 
     def set_charge_mode(self, mode: Literal["charge", "defer"], program_hour: tuple[int, int]) -> bool:
         return self._send(commands.charge(self.vin, program_hour[0], program_hour[1], mode))

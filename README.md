@@ -98,7 +98,8 @@ Everything lives in `./data` (mounted at `/data` in the container): database, co
 so only the app can read it; the app runs as a non-root user. Back up this folder and never share it.
 
 The application log is `./data/logs/psacc.log` (rotated: 2 MB, 5 files). It never contains tokens, PIN, SMS code,
-VIN or position. Keep the log level at INFO in production.
+VIN or position. Keep the log level at INFO in production: never enable DEBUG logging there, because HTTP-library
+debug logs can print the login request URL.
 
 ### Updating
 

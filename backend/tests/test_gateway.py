@@ -82,7 +82,7 @@ class StubAccount:
 
     def send(self, cmd):
         if self.busy:
-            raise AccountBusy("PSA account busy")
+            return False  # as Account.send: never raises, AccountBusy is logged and answered False
         self.sent.append(cmd)
         return True
 

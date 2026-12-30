@@ -61,8 +61,8 @@ Env: `PSACC_DATA_DIR` (default `./data`), `PSACC_STATIC_DIR` (built SPA, set in 
 Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `umask 077`, `HOME=/home/psacc`,
 `cd /data`, then drops to `psacc` (uid 10001). Secrets under `/data` (`psa_session.json`, `psacc.db`,
 `certs/`) are owner-only; the APK downloaded during setup goes to `/data/apk/`. The log is `/data/logs/psacc.log`
-(rotating, 2 MB × 5, INFO); never enable DEBUG logging in production: HTTP-library debug logs can print the login
-request URL.
+(rotating, 2 MB × 5, INFO, each line timestamped; stdout lines are not); never enable DEBUG logging in production:
+HTTP-library debug logs can print the login request URL.
 
 ## Architecture (backend/psacc)
 

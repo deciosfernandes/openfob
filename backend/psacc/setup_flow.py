@@ -1,4 +1,4 @@
-"""PSA login / OTP setup steps shared by the CLI spike and the API."""
+"""PSA login / OTP setup steps used by the API."""
 import base64
 import hashlib
 import logging

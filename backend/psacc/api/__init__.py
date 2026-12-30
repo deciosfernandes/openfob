@@ -233,7 +233,7 @@ def start_car(app: FastAPI) -> None:
                             else state.notifier)
                 car_store = store.for_car(vin)
                 engine = Engine(gateway, notifier, cars=car_store)
-                poller = Poller(gateway, engine, state.notifier, cars=car_store)
+                poller = Poller(gateway, engine, cars=car_store)
                 cars[vin] = CarRuntime(vin, gateway, engine, poller)
         except Exception as exc:
             logger.warning("could not build the car runtime: %s", type(exc).__name__)

@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from . import store
-from .automation.engine import Engine, Notifier, utcnow
+from .automation.engine import Engine, utcnow
 from .gateway import CarGateway, CarSnapshot
 from .tariff.schedule import planned_events
 
@@ -46,7 +46,6 @@ class Poller:
         self,
         gateway: CarGateway,
         engine: Engine,
-        notifier: Notifier,
         clock: Callable[[], datetime] = utcnow,
         wait: Callable[[float], bool] | None = None,
         settle_s: float = SETTLE_S,
@@ -55,7 +54,6 @@ class Poller:
         self.gateway = gateway
         self.cars = cars or store.for_car(gateway.vin)
         self.engine = engine
-        self.notifier = notifier
         self._clock = clock
         self._stop = threading.Event()
         self._wake = threading.Event()

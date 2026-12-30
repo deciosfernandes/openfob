@@ -15,16 +15,6 @@ def db(tmp_path, monkeypatch):
     store.init_db("sqlite://")
 
 
-class FakeNotifier:
-    def __init__(self):
-        self.alerts: list[str] = []
-        self.kinds: list[str] = []
-
-    def send(self, kind: str, msg: str) -> None:
-        self.kinds.append(kind)
-        self.alerts.append(msg)
-
-
 class RecordingEngine:
     def __init__(self):
         self.statuses = []
@@ -74,10 +64,10 @@ THU_0648 = datetime(2026, 11, 12, 6, 48, tzinfo=TZ)  # Thursday, winter: weekday
 
 def make(clock: Clock, gateway=None, waits=None, **kw):
     gateway = gateway or RecordingGateway()
-    engine, notifier = RecordingEngine(), FakeNotifier()
+    engine = RecordingEngine()
     wait = (lambda s: waits.append(s) or False) if waits is not None else (lambda s: False)
-    poller = Poller(gateway, engine, notifier, clock=clock, wait=wait, **kw)
-    return poller, gateway, engine, notifier
+    poller = Poller(gateway, engine, clock=clock, wait=wait, **kw)
+    return poller, gateway, engine
 
 
 def test_next_wake_is_planned_event():
@@ -94,7 +84,7 @@ def test_next_wake_is_planned_event():
 def test_refresh_every_refresh_min_with_settled_refetch():
     clock = Clock(THU_0648)
     waits = []
-    poller, gateway, engine, _ = make(clock, waits=waits)
+    poller, gateway, engine = make(clock, waits=waits)
     poller.run_once()
     assert gateway.refreshes == [True, False]  # wakeup, wait for the car, re-fetch the fresh state
     assert waits == [20]
@@ -108,16 +98,16 @@ def test_refresh_every_refresh_min_with_settled_refetch():
 
 def test_other_errors_do_not_alert_and_do_not_raise():
     clock = Clock(THU_0648)
-    poller, gateway, engine, notifier = make(clock)
+    poller, gateway, engine = make(clock)
     gateway.raise_next = RuntimeError("PSA status unavailable")
     poller.run_once()
-    assert notifier.alerts == [] and engine.statuses == []
+    assert engine.statuses == []
 
 
 def test_mqtt_push_handled_on_poller_thread_and_stop_is_prompt(tmp_path):
     store.init_db(f"sqlite:///{tmp_path / 'psacc.db'}")  # a real poller thread: no shared in-memory connection
     clock = Clock(THU_0648)  # frozen: after the first run the poller just waits
-    poller, gateway, engine, _ = make(clock)
+    poller, gateway, engine = make(clock)
     poller.start()
     try:
         assert engine.received.wait(2)
@@ -143,8 +133,8 @@ def test_push_during_settle_wait_does_not_override_fresh_rest_snapshot():
         gateway.snap = fresh  # the re-fetch after the wait returns the post-wakeup REST state
         return False
 
-    engine, notifier = RecordingEngine(), FakeNotifier()
-    poller = Poller(gateway, engine, notifier, clock=clock, wait=wait)
+    engine = RecordingEngine()
+    poller = Poller(gateway, engine, clock=clock, wait=wait)
     poller.run_once()
     poller._drain_pushed()  # what the next loop iteration does
     assert engine.statuses == [fresh]
@@ -155,7 +145,7 @@ def test_poller_stopped_during_fetch_does_not_act():
     # replaced while a poll was in flight: no engine feed, no alerts
     clock = Clock(THU_0648)
     gateway = RecordingGateway()
-    poller, _, engine, notifier = make(clock, gateway=gateway, settle_s=0)
+    poller, _, engine = make(clock, gateway=gateway, settle_s=0)
     real_snapshot = gateway.snapshot
 
     def slow_snapshot(refresh=False):
@@ -165,7 +155,6 @@ def test_poller_stopped_during_fetch_does_not_act():
     gateway.snapshot = slow_snapshot
     poller.run_once()
     assert engine.statuses == []
-    assert notifier.alerts == []
     assert poller.latest() is None
 
 
@@ -251,7 +240,7 @@ def test_charging_wakeups_only_with_limit_on_and_below_it(soc, limit_on):
 
 def test_wakeup_while_verification_pending():
     clock = Clock(THU_1200)
-    poller, gateway, engine, _ = make(clock)
+    poller, gateway, engine = make(clock)
     at_clock(gateway, clock)
     poller.run_once()
     engine.pending = True
@@ -301,7 +290,7 @@ def test_no_follow_up_wakeup_when_unplugged():
 
 def test_plug_in_push_triggers_immediate_wakeup():
     clock = Clock(THU_1200)
-    poller, gateway, engine, _ = make(clock)
+    poller, gateway, engine = make(clock)
     at_clock(gateway, clock, plugged=False, charging=False, charge_status="Disconnected")
     poller.run_once()
     clock.advance(minutes=1)
@@ -333,7 +322,7 @@ def test_mqtt_pushes_do_not_keep_rest_unplugged_fresh():
 def test_one_wakeup_to_confirm_a_stop_during_a_trip_even_unplugged():
     """Unplugged and fresh, the car is not woken; with a trip open, one wakeup confirms the stop after 10 min."""
     clock = Clock(THU_1200)
-    poller, gateway, engine, _ = make(clock)
+    poller, gateway, engine = make(clock)
     at_clock(gateway, clock, plugged=False, charging=False, charge_status="Disconnected")
     poller.run_once()  # startup wake
     engine.stop_check = clock.now + timedelta(minutes=10)

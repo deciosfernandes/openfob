@@ -1,6 +1,6 @@
 # PSA API: open questions settled by the spike
 
-`scripts/spike_deferred.py` was executed on a real Peugeot e-208 (Azores, UTC-1). The questions are now settled:
+`scripts/spike_deferred.py` (script since removed) was executed on a real Peugeot e-208 (Azores, UTC-1). The questions are now settled:
 
 1. **Defer stops an ongoing charge: CONFIRMED.**
    When `defer` was sent, the car immediately stopped charging (`status: Stopped`, `charging: False`, `chargingRate: 0`). The engine's evening deferral verification (`charging is False`) is sound.
