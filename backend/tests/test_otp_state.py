@@ -2,9 +2,10 @@ import json
 import pickle
 
 import pytest
+import requests
 
 from psacc.psa.otp import otp as otp_module
-from psacc.psa.otp.otp import ConfigException, Otp, activate, generate_code
+from psacc.psa.otp.otp import ConfigException, Otp, OtpServerError, activate, generate_code
 
 KIW = "c5" * 64  # any odd modulus: only the public-key cipher is built from it
 
@@ -119,3 +120,46 @@ def test_activate_failure_stays_visible(monkeypatch):
 def test_old_helpers_are_still_there():
     for name in ("save_otp", "load_otp", "otp_path", "new_otp_session", "RenameUnpickler"):
         assert hasattr(otp_module, name)
+
+
+def _bad_response(self, param, setup=False):
+    raise ValueError("Bad response from server")
+
+
+@pytest.mark.parametrize("failure", [requests.ConnectionError("down"), requests.Timeout("slow")])
+def test_generate_code_transport_failure_is_server_error(monkeypatch, failure):
+    def start(self):
+        raise failure
+
+    monkeypatch.setattr(Otp, "activation_start", start)
+    with pytest.raises(OtpServerError) as info:
+        generate_code(make_activated_otp().to_dict())
+    assert info.value.__cause__ is failure
+
+
+def test_generate_code_bad_server_answer_is_server_error(monkeypatch):
+    monkeypatch.setattr(Otp, "request", _bad_response)
+    with pytest.raises(OtpServerError):
+        generate_code(make_activated_otp().to_dict())
+
+
+def test_generate_code_unparsable_xml_is_server_error(monkeypatch):
+    class Reply:
+        text = "<?xml version='1.0'?><broken"
+
+    monkeypatch.setattr(otp_module.requests, "get", lambda *a, **k: Reply())
+    with pytest.raises(OtpServerError):
+        generate_code(make_activated_otp().to_dict())
+
+
+def test_activate_server_failure_is_server_error(monkeypatch):
+    def start(self):
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(Otp, "activation_start", start)
+    with pytest.raises(OtpServerError):
+        activate("sms", "4321")
+    monkeypatch.setattr(Otp, "activation_start", lambda self: self.request({}, setup=True))
+    monkeypatch.setattr(Otp, "request", _bad_response)
+    with pytest.raises(OtpServerError):
+        activate("sms", "4321")

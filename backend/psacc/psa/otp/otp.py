@@ -2,6 +2,7 @@ import hashlib
 import logging
 import os
 import pickle
+from contextlib import contextmanager
 from secrets import token_hex, token_bytes
 from math import ceil
 from pathlib import Path
@@ -20,6 +21,7 @@ from ... import settings
 
 # pylint: disable=invalid-name
 TIMEOUT_IN_S = 10
+BAD_RESPONSE = "Bad response from server"
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +205,7 @@ class Otp:
             return etree_to_dict(ElT.XML(raw_xml))["ActionFinalize"]
         except KeyError:
             logger.debug(raw_xml)
-            raise ValueError("Bad response from server") from KeyError
+            raise ValueError(BAD_RESPONSE) from KeyError
 
     def activation_start(self):
         param = {"action": "ActionSetup", "mode": self.mode, "id": self.data.iwid, "lastsync": self.data.iwTsync,
@@ -400,26 +402,51 @@ def new_otp_session(smscode, codepin, old_otp_session: Otp = None, ):
     return otp
 
 
+class OtpServerError(Exception):
+    """Passing failure talking to the OTP server (transport or unreadable answer); the local state is fine."""
+
+
+@contextmanager
+def _server_failures():
+    try:
+        yield
+    except (requests.RequestException, ElT.ParseError) as ex:
+        raise OtpServerError(type(ex).__name__) from ex
+    except ValueError as ex:
+        if str(ex) != BAD_RESPONSE:  # the one ValueError of Otp.request
+            raise
+        raise OtpServerError(BAD_RESPONSE) from ex
+
+
 def activate(sms_code: str, pin: str, previous: dict | None = None) -> dict:
-    """`new_otp_session` without the pickle file: the activated state as a plain dict (network calls)."""
+    """`new_otp_session` without the pickle file: the activated state as a plain dict (network calls).
+
+    ConfigException: activation refused; OtpServerError: the server could not be reached or understood."""
     device_id = (previous or {}).get("device_id")
     otp = Otp("bb8e981582b0f31353108fb020bead1c", **({"device_id": device_id} if device_id else {}))
     otp.smsCode = sms_code
     otp.codepin = pin
-    otp.activation_start()
-    otp.activation_finalyze()
+    with _server_failures():
+        otp.activation_start()
+        otp.activation_finalyze()
     return otp.to_dict()
 
 
 def generate_code(state: dict) -> tuple[str, dict]:
-    """One OTP code and the advanced state (network calls); ConfigException when the state is unusable."""
+    """One OTP code and the advanced state (network calls).
+
+    ConfigException: the state itself is unusable; OtpServerError: passing server/transport failure."""
     try:
         if not isinstance(state, dict) or state.get("Kiw") is None:
             raise ConfigException("OTP state is not activated")
         otp = Otp.from_dict(state)
-        code = otp.get_otp_code()
     except ConfigException:
         raise
+    except (KeyError, TypeError, AttributeError, ValueError) as ex:
+        raise ConfigException(f"OTP state unusable: {type(ex).__name__}") from ex
+    try:
+        with _server_failures():
+            code = otp.get_otp_code()
     except (KeyError, TypeError, AttributeError, ValueError) as ex:
         raise ConfigException(f"OTP state unusable: {type(ex).__name__}") from ex
     if code is None:
