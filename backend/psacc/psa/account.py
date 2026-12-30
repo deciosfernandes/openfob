@@ -25,6 +25,8 @@ T = TypeVar("T")
 CALL_TIMEOUT_S = 45
 MAX_SLEEP_S = 60  # the owner wakes at least this often
 MIN_TICK_GAP_S = 5  # after a tick that left the session due, do not tick again sooner
+MIN_IDLE_SLEEP_S = 0.05  # the shortest wait after a pass that had no job
+MIN_FORCED_REFRESH_S = 120  # a remote token younger than this is not refreshed again on a rejection
 WAKEUP_LIMIT = 6  # wake-ups per window, for the whole account (as the old process-wide decorator)
 WAKEUP_WINDOW_S = 20 * 60
 DUPLICATE_S = 5  # the same command kind for the same car within this is refused
@@ -67,9 +69,10 @@ class Account:
     """Owns the PSA session of the account on one daemon thread, ``psa-account``.
 
     Everything that talks to PSA runs on that thread: callers hand it jobs through ``call()`` (``read``/``send``
-    wrap it) and paho's callbacks only enqueue. The lock-free reads (``latest``, ``state``, ``mqtt_connected``,
-    ``vehicle``, ``lock_state``, ``last_rest_ok``) read attributes that only the owner writes, always replaced
-    whole, never mutated in place.
+    wrap it) and paho's callbacks only enqueue. The lock-free reads ``latest``, ``lock_state`` and ``last_rest_ok``
+    read dicts that only the owner writes, always replaced whole; ``state()`` and ``vehicle()`` read session fields
+    that the owner mutates in place (benign under the GIL: a read sees the old or the new value);
+    ``mqtt_connected()`` asks the link.
 
     MQTT wiring: the link is built first with callbacks that forward to this account's ``on_mqtt_connect``,
     ``on_mqtt_disconnect`` and ``on_mqtt_message`` (late-bound lambdas, see ``tests/test_account.py``); paho only
@@ -84,6 +87,7 @@ class Account:
         self._inbox: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._stopped = threading.Event()
+        self._gate = threading.Lock()  # start, call's enqueue and the shutdown drain
         self._subscribers_lock = threading.Lock()
         self._subscribers: dict[str, tuple[Callable[[CarSnapshot], None], ...]] = {}
         # owner-written state
@@ -104,9 +108,15 @@ class Account:
     # --- lifecycle ------------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="psa-account", daemon=True)
-        self._thread.start()
-        self._inbox.put((self._maybe_connect, None))
+        """Starts the owner once; a second call does nothing, a call after ``stop()`` raises RuntimeError."""
+        with self._gate:
+            if self._stopped.is_set():
+                raise RuntimeError("PSA account stopped")
+            if self._thread is not None:
+                return
+            self._thread = threading.Thread(target=self._run, name="psa-account", daemon=True)
+            self._thread.start()
+            self._inbox.put((self._maybe_connect, None))
 
     def stop(self, timeout: float = 5) -> None:
         """Terminal: pending and later calls get AccountBusy."""
@@ -122,43 +132,66 @@ class Account:
         """Run ``fn`` on the owner thread and return its result (or raise its exception); inline when already on it.
         A job whose caller timed out stays queued and may still run later: acceptable, every job is idempotent
         enough (a read, or a send that the 5 s duplicate window covers)."""
-        if self._thread is not None and threading.current_thread() is self._thread:
+        thread = self._thread
+        if thread is not None and threading.current_thread() is thread:
             return fn()
-        if self._thread is None or self._stopped.is_set():
-            raise AccountBusy("PSA account not running")
         future: Future = Future()
-        self._inbox.put((fn, future))
+        with self._gate:  # against the drain at shutdown: a job is either drained or refused here
+            if thread is None or self._stopped.is_set() or not thread.is_alive():
+                raise AccountBusy("PSA account not running")
+            self._inbox.put((fn, future))
         try:
             return future.result(timeout)
         except FutureTimeout:
             raise AccountBusy("PSA account busy") from None
 
     def _run(self) -> None:
-        while not self._stopped.is_set():
-            try:
-                item = self._inbox.get(timeout=self._guard(self._sleep_s, MAX_SLEEP_S))
-            except queue.Empty:
-                item = None
-            if item is _STOP:
-                break
-            self._guard(self._housekeeping)
-            if item is not None:
-                self._run_job(*item)
-        self._guard(self._mqtt.stop)
-        while True:  # nobody will run these any more
-            try:
-                item = self._inbox.get_nowait()
-            except queue.Empty:
-                break
-            if item is not _STOP and item[1] is not None:
-                item[1].set_exception(AccountBusy("PSA account stopped"))
+        clean = False
+        try:
+            idle = False
+            while not self._stopped.is_set():
+                timeout = self._guard(self._sleep_s, MAX_SLEEP_S)
+                if idle:  # safety net: a pass without a job never follows another one at once
+                    timeout = max(timeout, MIN_IDLE_SLEEP_S)
+                try:
+                    item = self._inbox.get(timeout=timeout)
+                except queue.Empty:
+                    item = None
+                if item is _STOP:
+                    break
+                idle = item is None
+                self._guard(self._housekeeping)
+                if item is not None:
+                    self._run_job(*item)
+            clean = True
+        finally:
+            if not clean:
+                logger.critical("PSA account owner thread died: the account is stopped")
+            self._shutdown()
+
+    def _shutdown(self) -> None:
+        try:
+            with self._gate:
+                self._stopped.set()
+                while True:  # nobody will run these any more
+                    try:
+                        item = self._inbox.get_nowait()
+                    except queue.Empty:
+                        break
+                    if item is not _STOP and item[1] is not None:
+                        item[1].set_exception(AccountBusy("PSA account stopped"))
+        finally:
+            self._guard(self._mqtt.stop)
 
     def _guard(self, fn: Callable[[], T], default: T | None = None) -> T | None:
+        """Run ``fn``; nothing it raises reaches the owner loop."""
         try:
             return fn()
         except Exception:
             logger.exception("PSA account: %s failed", getattr(fn, "__name__", "job"))
-            return default
+        except BaseException as exc:  # SystemExit and the like: this thread must not die of a job
+            logger.error("PSA account: %s raised %s", getattr(fn, "__name__", "job"), type(exc).__name__)
+        return default
 
     def _run_job(self, fn: Callable, future: Future | None) -> None:
         if future is None:
@@ -168,23 +201,29 @@ class Account:
             return
         try:
             future.set_result(fn())
-        except Exception as exc:  # the caller gets it
+        except BaseException as exc:  # the caller gets it; the owner goes on
+            if not isinstance(exc, Exception):
+                logger.error("PSA account: a job raised %s", type(exc).__name__)
             future.set_exception(exc)
+
+    def _active(self, gate: datetime | None, now: datetime, longest_s: float) -> bool:
+        """A gate holds while in the future, but not further than it can ever be set (the clock went back)."""
+        return gate is not None and now < gate <= now + timedelta(seconds=longest_s)
 
     def _sleep_s(self) -> float:
         now = self._clock()
         due = self._session.next_due()
-        if self._tick_gate is not None:
+        if self._active(self._tick_gate, now, MIN_TICK_GAP_S):
             due = max(due, self._tick_gate)
         deadline = min(due, now + timedelta(seconds=MAX_SLEEP_S))
-        if not self._mqtt_started and self._connect_retry_at is not None:
+        if not self._mqtt_started and self._active(self._connect_retry_at, now, max(BACKOFF_S)):
             deadline = min(deadline, self._connect_retry_at)
         return min(max((deadline - now).total_seconds(), 0.0), MAX_SLEEP_S)
 
     def _housekeeping(self) -> None:
         self._guard(self._maybe_connect)
         now = self._clock()
-        if (self._tick_gate is None or now >= self._tick_gate) and self._session.next_due() <= now:
+        if not self._active(self._tick_gate, now, MIN_TICK_GAP_S) and self._session.next_due() <= now:
             self._session.tick()
             still_due = self._session.next_due() <= self._clock()
             self._tick_gate = now + timedelta(seconds=MIN_TICK_GAP_S) if still_due else None
@@ -197,32 +236,38 @@ class Account:
         if self._mqtt_started:
             return
         now = self._clock()
-        if self._connect_retry_at is not None and now < self._connect_retry_at:
+        if self._active(self._connect_retry_at, now, max(BACKOFF_S)):
             return
         if self._connect_wait_state is not None and self._session.state == self._connect_wait_state:
             return
+        self._connect_retry_at = None
         self._connect_wait_state = None
         try:
             token = self._session.remote_token()
         except Transient as exc:
-            self._connect_retry_at = exc.retry_at
+            self._connect_retry_at = min(exc.retry_at, now + timedelta(seconds=max(BACKOFF_S)))
             logger.info("MQTT connect postponed: %s", type(exc).__name__)
             return
         except (LoginRequired, OtpRequired) as exc:
             self._connect_wait_state = self._session.state
             logger.info("MQTT connect postponed: %s", type(exc).__name__)
             return
+        except Exception as exc:  # a bug: back off like a failed connect rather than retry on every pass
+            self._connect_backoff(now, "MQTT connect: remote token failed", exc)
+            return
         try:
             self._mqtt.connect(token, self._topics())
         except Exception as exc:  # DNS, network down, refused: paho's loop never started, so retry here
-            delay = BACKOFF_S[min(self._connect_failures, len(BACKOFF_S) - 1)]
-            self._connect_failures += 1
-            self._connect_retry_at = now + timedelta(seconds=delay)
-            logger.warning("MQTT connect failed (%s), retrying in %d s", type(exc).__name__, delay)
+            self._connect_backoff(now, "MQTT connect failed", exc)
             return
         self._mqtt_started = True
         self._connect_failures = 0
-        self._connect_retry_at = None
+
+    def _connect_backoff(self, now: datetime, what: str, exc: Exception) -> None:
+        delay = BACKOFF_S[min(self._connect_failures, len(BACKOFF_S) - 1)]
+        self._connect_failures += 1
+        self._connect_retry_at = now + timedelta(seconds=delay)
+        logger.warning("%s (%s), retrying in %d s", what, type(exc).__name__, delay)
 
     def _topics(self) -> list[str]:
         data = self._session.data
@@ -329,14 +374,14 @@ class Account:
         logger.info("%s %s sent", car, cmd.kind)
         return True
 
-    def _publish(self, cmd: Command, now: datetime, force_token: bool = False) -> str | None:
+    def _publish(self, cmd: Command, now: datetime) -> str | None:
         """Publish under a new correlation id; None (logged) when MQTT is down or the session has no token."""
         car = self._car(cmd.vin)
         if not self._mqtt.connected():  # the link drops a publish silently while disconnected
             logger.warning("%s %s not sent: MQTT not connected", car, cmd.kind)
             return None
         try:
-            token = self._session.remote_token(force=force_token)
+            token = self._session.remote_token()
         except _SESSION_ERRORS as exc:
             logger.warning("%s %s not sent: %s", car, cmd.kind, type(exc).__name__)
             return None
@@ -365,11 +410,18 @@ class Account:
             return
         # the broker drops the socket without CONNACK on an expired token: paho would retry it forever
         try:
-            token = self._session.remote_token(force=True)
+            token = self._token_after_rejection()
         except _SESSION_ERRORS as exc:
             logger.info("MQTT token refresh after disconnect: %s", type(exc).__name__)
             return
         self._mqtt.set_token(token)
+
+    def _token_after_rejection(self) -> str:
+        """The remote token to use after the broker rejected one: refreshed, unless it was refreshed less than
+        MIN_FORCED_REFRESH_S ago (a token from the future, clock gone back, counts as old)."""
+        remote_at, now = self._session.data.remote_at, self._clock()
+        fresh = remote_at is not None and timedelta(0) <= now - remote_at < timedelta(seconds=MIN_FORCED_REFRESH_S)
+        return self._session.remote_token(force=not fresh)
 
     def _on_message(self, topic: str, payload: bytes) -> None:
         logger.debug("mqtt message %s %s", topic, payload)  # payload holds VIN and position
@@ -401,7 +453,7 @@ class Account:
         elif code == "400":
             logger.info("%s: remote token expired", kind)
             try:
-                token = self._session.remote_token(force=True)
+                token = self._token_after_rejection()
             except _SESSION_ERRORS as exc:
                 logger.warning("remote token refresh failed: %s", type(exc).__name__)
                 return

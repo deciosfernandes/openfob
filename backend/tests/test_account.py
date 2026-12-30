@@ -2,17 +2,18 @@ import copy
 import json
 import logging
 import threading
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from psacc.psa import commands
-from psacc.psa.account import Account, AccountBusy
+from psacc.psa.account import MIN_FORCED_REFRESH_S, Account, AccountBusy
 from psacc.psa.constants import REMOTE_URL, realm_info
 from psacc.psa.rest import BASE_URL, PsaRest
-from psacc.psa.session import BACKOFF_S, Session
+from psacc.psa.session import BACKOFF_S, LoginRequired, Session, Transient
 from tests.psa_fakes import FakeClock, FakeMqtt, HandlerHttp, make_session_data, resp
 
 T0 = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
@@ -201,8 +202,13 @@ def test_precondition_uses_programs_from_the_last_event(make):
 
 # --- responses ----------------------------------------------------------------------------------------------------
 
+def remote_requests(env) -> int:
+    return len([c for c in env.world.http.calls if c[1] == REMOTE_TOKEN_URL])
+
+
 def test_response_400_refreshes_token_and_resends_once_with_new_id(make):
     env = make()
+    env.clock.advance(MIN_FORCED_REFRESH_S)  # the remote token is no longer fresh
     env.account.send(commands.wakeup("VIN1"))
     first = payload(env.mqtt.published[0])["correlation_id"]
     env.mqtt.fire_message(RESPONSES, {"return_code": "400", "correlation_id": first})
@@ -213,12 +219,13 @@ def test_response_400_refreshes_token_and_resends_once_with_new_id(make):
     assert second["correlation_id"] != first and second["access_token"] == "ra2"
     env.mqtt.fire_message(RESPONSES, {"return_code": "400", "correlation_id": second["correlation_id"]})
     settle(env.account)
-    assert env.mqtt.tokens == ["ra2", "ra3"]
+    assert env.mqtt.tokens == ["ra2", "ra2"]  # just refreshed: not forced again
     assert len(env.mqtt.published) == 2  # once
 
 
 def test_response_400_for_old_or_unknown_request_is_not_resent(make):
     env = make()
+    env.clock.advance(MIN_FORCED_REFRESH_S)
     env.account.send(commands.wakeup("VIN1"))
     first = payload(env.mqtt.published[0])["correlation_id"]
     env.mqtt.fire_message(RESPONSES, {"return_code": "400", "correlation_id": "someone-else"})
@@ -249,6 +256,7 @@ def test_response_codes_are_logged_with_the_command_kind(make, caplog):
 
 def test_disconnect_rc7_refreshes_remote_token_and_sets_it(make):
     env = make()
+    env.clock.advance(MIN_FORCED_REFRESH_S)
     env.mqtt.fire_disconnect(7)
     settle(env.account)
     assert env.mqtt.tokens == ["ra2"]
@@ -257,6 +265,46 @@ def test_disconnect_rc7_refreshes_remote_token_and_sets_it(make):
     settle(env.account)
     assert env.mqtt.tokens == ["ra2"]
     assert len(env.mqtt.connects) == 1  # paho reconnects by itself
+
+
+def test_forced_refreshes_are_at_least_120s_apart(make):
+    env = make()
+    env.clock.advance(MIN_FORCED_REFRESH_S)
+    env.mqtt.fire_disconnect(7)
+    settle(env.account)
+    env.clock.advance(10)
+    env.mqtt.fire_disconnect(7)
+    settle(env.account)
+    assert remote_requests(env) == 1
+    assert env.mqtt.tokens == ["ra2", "ra2"]
+    env.clock.advance(MIN_FORCED_REFRESH_S - 10)
+    env.mqtt.fire_disconnect(1)
+    settle(env.account)
+    assert remote_requests(env) == 2 and env.mqtt.tokens == ["ra2", "ra2", "ra3"]
+
+
+def test_400_right_after_a_fresh_token_resends_with_it(make):
+    env = make()  # remote token issued at T0 = now
+    env.account.send(commands.wakeup("VIN1"))
+    env.mqtt.fire_message(RESPONSES, {"return_code": "400"})
+    settle(env.account)
+    assert remote_requests(env) == 0
+    assert env.mqtt.tokens == ["ra1"]
+    assert [payload(p)["access_token"] for p in env.mqtt.published] == ["ra1", "ra1"]
+    env.clock.advance(MIN_FORCED_REFRESH_S)
+    env.account.send(commands.lock("VIN1", True))
+    env.mqtt.fire_message(RESPONSES, {"return_code": "400"})
+    settle(env.account)
+    assert remote_requests(env) == 1
+    assert payload(env.mqtt.published[-1])["access_token"] == "ra2"
+
+
+def test_remote_token_from_the_future_counts_as_old(make):
+    env = make()
+    env.session.data.remote_at = T0 + timedelta(hours=1)  # the clock went back
+    env.mqtt.fire_disconnect(7)
+    settle(env.account)
+    assert remote_requests(env) == 1 and env.mqtt.tokens == ["ra2"]
 
 
 # --- events -------------------------------------------------------------------------------------------------------
@@ -300,6 +348,7 @@ def test_token_requests_are_never_concurrent(make):
         except Exception as exc:  # noqa: BLE001
             errors.append(exc)
 
+    env.clock.advance(MIN_FORCED_REFRESH_S)  # the first forced refresh is allowed
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
     for t in threads:
         t.start()
@@ -317,10 +366,14 @@ def test_token_requests_are_never_concurrent(make):
 def test_every_rotation_is_saved_before_the_next_request(make):
     env = make()
     for _ in range(4):
+        env.clock.advance(MIN_FORCED_REFRESH_S)
         env.mqtt.fire_disconnect(7)
-        env.session.invalidate_access()
+        settle(env.account)
+        env.account.call(env.session.invalidate_access)
+        env.clock.advance(MIN_FORCED_REFRESH_S)
         env.mqtt.fire_message(RESPONSES, {"return_code": "400"})
-    settle(env.account)
+        settle(env.account)
+    assert env.world.remote_issued == 9 and env.world.oauth_issued == 5
     assert env.world.bad_request is None
     assert env.world.saved[-1].remote_refresh == f"rr{env.world.remote_issued}"
     assert env.world.saved[-1].oauth_refresh == f"r{env.world.oauth_issued}"
@@ -478,3 +531,160 @@ def test_state_vehicle_and_mqtt_connected(make):
     assert env.account.mqtt_connected() is True
     env.mqtt.fire_disconnect(0)
     assert env.account.mqtt_connected() is False
+
+
+# --- the owner never spins, never dies silently -------------------------------------------------------------------
+
+class StubSession:
+    """Session stand-in for the loop tests: ``remote_token`` raises the scripted errors in order (the last one
+    repeats; None returns a token); ``next_due`` is ``now + due_in``."""
+
+    def __init__(self, clock, script, due_in=timedelta(hours=6)):
+        self.clock = clock
+        self.script = list(script)
+        self.due_in = due_in
+        self.state = "ok"
+        self.calls = 0
+        self.ticks = 0
+        self.data = make_session_data(customer_id="AP-123",
+                                      vehicles=[{"vin": "VIN1", "id": "id1", "brand": "p", "label": "x"}])
+
+    def next_due(self):
+        return self.clock() + self.due_in
+
+    def tick(self):
+        self.ticks += 1
+
+    def remote_token(self, force=False):
+        self.calls += 1
+        item = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if item is None:
+            return "tok"
+        if isinstance(item, LoginRequired):
+            self.state = "login_required"
+        raise item
+
+
+@pytest.fixture
+def stub():
+    accounts: list[Account] = []
+
+    def _stub(script, due_in=timedelta(hours=6)):
+        clock = FakeClock(T0)
+        session = StubSession(clock, script, due_in)
+        holder: dict = {}
+        mqtt = FakeMqtt(lambda: holder["a"].on_mqtt_connect(), lambda rc: holder["a"].on_mqtt_disconnect(rc),
+                        lambda topic, payload: holder["a"].on_mqtt_message(topic, payload))
+        account = holder["a"] = Account(session, None, mqtt, clock)
+        passes: list = []
+        account._health = passes.append  # one call per loop pass
+        accounts.append(account)
+        account.start()
+        settle(account)
+        return SimpleNamespace(account=account, mqtt=mqtt, clock=clock, session=session, passes=passes)
+
+    yield _stub
+    for account in accounts:
+        account.stop()
+
+
+def passes_in(env, seconds=0.3) -> int:
+    before = len(env.passes)
+    time.sleep(seconds)
+    return len(env.passes) - before
+
+
+def test_no_spin_when_login_required_follows_a_backoff(stub):
+    env = stub([Transient("down", T0 + timedelta(seconds=30)), LoginRequired("rejected")])
+    env.clock.advance(30)
+    settle(env.account)
+    assert env.session.state == "login_required" and env.session.calls == 2
+    assert passes_in(env) < 50
+    assert env.session.calls == 2
+
+
+def test_no_spin_and_no_log_flood_when_the_connect_step_raises(stub, caplog):
+    env = stub([Transient("down", T0 + timedelta(seconds=30)), ValueError("bug")])
+    caplog.set_level(logging.WARNING, logger="psacc.psa.account")
+    env.clock.advance(30)
+    settle(env.account)
+    assert passes_in(env) < 50
+    assert env.session.calls == 2
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    env.clock.advance(BACKOFF_S[0])
+    settle(env.account)
+    assert env.session.calls == 3
+
+
+def test_no_spin_when_the_session_stays_due(stub):
+    env = stub([Transient("down", T0 + timedelta(hours=1))], due_in=timedelta(seconds=-1))
+    assert passes_in(env) < 50
+    assert env.session.ticks == 1
+
+
+def test_tick_gate_from_the_future_expires(stub):
+    env = stub([Transient("down", T0 + timedelta(hours=1))], due_in=timedelta(seconds=-1))
+    assert env.session.ticks == 1
+    env.clock.now = T0 - timedelta(hours=1)  # the clock went back
+    settle(env.account)
+    assert env.session.ticks == 2
+    settle(env.account)
+    assert env.session.ticks == 2
+
+
+def test_connect_retry_from_the_future_expires(stub):
+    env = stub([Transient("down", T0 + timedelta(seconds=30)), None])
+    assert env.mqtt.connects == []
+    env.clock.now = T0 - timedelta(hours=1)
+    settle(env.account)
+    assert env.mqtt.connects == [("tok", [commands.RESPONSE_TOPIC + "AP-123/#", commands.EVENT_TOPIC + "VIN1"])]
+
+
+def test_long_transient_retry_is_capped_to_the_longest_backoff(stub):
+    env = stub([Transient("otp budget", T0 + timedelta(hours=24)), None])
+    env.clock.advance(max(BACKOFF_S) - 1)
+    settle(env.account)
+    assert env.mqtt.connects == []
+    env.clock.advance(1)
+    settle(env.account)
+    assert len(env.mqtt.connects) == 1
+
+
+def test_job_raising_system_exit_reaches_the_caller_and_the_owner_survives(make):
+    env = make()
+
+    def bye():
+        raise SystemExit(3)
+
+    with pytest.raises(SystemExit):
+        env.account.call(bye, timeout=2)
+    assert env.account.call(lambda: 42, timeout=2) == 42
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the death is the point
+def test_dead_owner_answers_account_busy_at_once(make, caplog):
+    env = make()
+
+    def die(*_args, **_kw):
+        raise SystemExit
+
+    env.account._inbox.get = die  # the owner's next wait kills it
+    env.mqtt.fire_disconnect(0)  # wakes it
+    env.account._thread.join(2)
+    assert not env.account._thread.is_alive()
+    started = time.monotonic()
+    with pytest.raises(AccountBusy):
+        env.account.call(lambda: 1, timeout=2)
+    assert time.monotonic() - started < 0.5
+    assert any(r.levelno == logging.CRITICAL for r in caplog.records)
+    assert env.mqtt.stopped is True
+
+
+def test_start_twice_keeps_one_owner_and_start_after_stop_raises(make):
+    env = make()
+    thread = env.account._thread
+    env.account.start()
+    assert env.account._thread is thread
+    env.account.stop()
+    with pytest.raises(RuntimeError):
+        env.account.start()
