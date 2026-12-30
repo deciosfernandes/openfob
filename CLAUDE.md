@@ -163,7 +163,9 @@ HTTP-library debug logs can print the login request URL.
   adds `where`, `place_name`, `mileage_km`, `position_age_min` and reports `mqtt_connected` and `psa_connected`
   (gateway auth OK). `/api/places` (+ `from-car`), `/api/charges` and `/api/trips` (`limit`/`offset`, optional Azores `month=YYYY-MM`; `DELETE /api/trips/{id}` for wrong trips),
   `/api/consumption?start&end` (Azores days, default last 30; totals, charging/cost, day or month series),
-  `/api/battery-health` (daily series; `car.battery_health` in status). `main.py` builds the app
+  `/api/battery-health` (daily series; `car.battery_health` in status). `/api/logs?start&end&level&limit` and
+  `/api/logs/download?start&end` (`api/logs.py`) read the rotating file log for the Settings "Registos" tab: entries oldest
+  first, a line without a timestamp stays with the entry above, `start`/`end` are log (Azores) time to the minute. `main.py` builds the app
   (`create_app`, lazy `psacc.main:app`), serves the SPA, and enforces CSRF: mutating `/api` requests need the
   `X-PSACC` header. `auth.py`: single password, signed session cookie carrying a session epoch; changing the
   password bumps the epoch and invalidates existing sessions.

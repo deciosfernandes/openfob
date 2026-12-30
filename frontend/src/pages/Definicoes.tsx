@@ -2,6 +2,7 @@ import AccountCircleOutlined from '@mui/icons-material/AccountCircleOutlined'
 import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined'
 import DirectionsCarOutlined from '@mui/icons-material/DirectionsCarOutlined'
 import LockOutlined from '@mui/icons-material/LockOutlined'
+import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined'
 import NotificationsOutlined from '@mui/icons-material/NotificationsOutlined'
 import PlaceOutlined from '@mui/icons-material/PlaceOutlined'
 import TranslateOutlined from '@mui/icons-material/TranslateOutlined'
@@ -24,6 +25,7 @@ import { lazy, Suspense, useState, type FormEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { apiGet, apiSend } from '../api'
 import { SetupWizard } from '../components/SetupWizard'
+import { LogViewer } from '../components/LogViewer'
 import { Hint, PageHeader, Section } from '../components/ui'
 import { useLocale, useT, type Currency, type DateFormat, type Language, type Locale, type MessageKey, type TFunction, type Units } from '../i18n'
 import { azoresDay } from '../lib/period'
@@ -474,6 +476,7 @@ const TABS = [
   { value: 'notificacoes', label: 'settings.tab.notifications', icon: <NotificationsOutlined fontSize="small" /> },
   { value: 'idioma', label: 'settings.tab.language', icon: <TranslateOutlined fontSize="small" /> },
   { value: 'seguranca', label: 'settings.tab.security', icon: <LockOutlined fontSize="small" /> },
+  { value: 'registos', label: 'settings.tab.logs', icon: <ReceiptLongOutlined fontSize="small" /> },
 ] as const satisfies readonly { value: string; label: MessageKey; icon: ReactNode }[]
 type TabValue = (typeof TABS)[number]['value']
 
@@ -570,6 +573,7 @@ export default function Definicoes() {
           </>
         )}
         {tab === 'seguranca' && <PasswordCard />}
+        {tab === 'registos' && <LogViewer />}
       </Box>
     </Box>
   )
