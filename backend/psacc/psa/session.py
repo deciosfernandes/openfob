@@ -314,10 +314,10 @@ class Session:
             return self._require_otp("no OTP state")
         if self._otp_code is None:
             return self._require_otp("no OTP code generator")
-        used = [u for u in data.otp_used if timedelta(0) <= now - u < _DAY]  # future stamps: clock went back
+        used = [u for u in data.otp_used if now - u < _DAY]  # a future stamp (clock went back) still counts
         blocked_until = None
         if len(used) >= OTP_BUDGET:
-            blocked_until = min(used) + _DAY
+            blocked_until = min(min(u, now) for u in used) + _DAY  # ... as if spent now: at most 24 h
         if data.otp_retry_at is not None and now < data.otp_retry_at:
             blocked_until = max(blocked_until or data.otp_retry_at, data.otp_retry_at)
         if blocked_until is not None:
@@ -329,6 +329,8 @@ class Session:
             code, otp_state = self._otp_code(data.otp)
         except ConfigException as exc:
             return self._require_otp(type(exc).__name__)
+        except Exception as exc:  # OTP server or transport failure: nothing spent, nothing saved
+            return self._transient("remote otp", type(exc).__name__, None, None, None, self._remote)
         data.otp_used = [*used, now]
         data.otp = otp_state
         self._save(data)  # the code counts as spent even if the grant never arrives
@@ -343,8 +345,6 @@ class Session:
             self._remote.retry_at = data.otp_retry_at  # no refresh attempt before then: it was just rejected
             self._save(data)
             raise Transient("PSA rejected the OTP code", data.otp_retry_at)
-        data.otp_rejections = 0
-        data.otp_retry_at = None
         self._apply_remote(payload)
         return data.remote_access
 
@@ -363,12 +363,15 @@ class Session:
         self._save(data)
 
     def _apply_remote(self, payload: dict) -> None:
-        """Same contract as _apply, for the remote pair."""
+        """Same contract as _apply, for the remote pair. A working pair (refresh or OTP path) means recovered: no
+        OTP retry is pending and the rejections are forgotten."""
         data = self.data
         data.remote_access = payload["access_token"]
         if isinstance(payload.get("refresh_token"), str):
             data.remote_refresh = payload["refresh_token"]
         data.remote_at = self._clock()
+        data.otp_rejections = 0
+        data.otp_retry_at = None
         self._remote = _Backoff()
         self._save(data)
 

@@ -213,6 +213,52 @@ def test_budget_of_4_codes_per_24h():
     assert len(s.data.otp_used) == 4  # the expired entry is pruned
 
 
+def test_future_otp_stamps_still_count_against_the_budget():
+    used = [T0 + timedelta(hours=h) for h in (1, 2, 3, 4)]  # the clock went back
+    s, http, _, _, otp_calls = build([invalid_grant()], otp_used=used)
+    with pytest.raises(Transient) as err:
+        s.remote_token(force=True)
+    assert err.value.retry_at == T0 + timedelta(hours=24)  # counted as now: blocks at most 24 h
+    assert otp_calls == [] and grants(http) == ["refresh_token"]
+    assert s.data.otp_used == used
+
+
+def test_refresh_success_after_otp_rejection_clears_the_retry():
+    s, http, saved, clock, _ = build([invalid_grant(), invalid_grant(), resp(200, REMOTE_GOOD)])
+    with pytest.raises(Transient):
+        s.remote_token(force=True)
+    clock.advance(1800)
+    assert s.remote_token(force=True) == "ra2"
+    assert grants(http) == ["refresh_token", "password", "refresh_token"]
+    assert (saved[-1].otp_retry_at, saved[-1].otp_rejections) == (None, 0)
+    assert s.state == "ok"
+    assert s.next_due() == clock() + timedelta(seconds=REMOTE_KEEPALIVE_S)
+
+
+def test_otp_code_server_error_is_transient_and_spends_nothing():
+    calls = []
+
+    def flaky(state):
+        calls.append(state)
+        if len(calls) == 1:
+            raise RuntimeError("otp server down")
+        return "code1", {"n": 1}
+
+    s, http, saved, clock, _ = build([invalid_grant(), invalid_grant(), resp(200, REMOTE_GOOD)], otp_code=flaky)
+    with pytest.raises(Transient) as err:
+        s.remote_token(force=True)
+    assert s.data.otp_used == [] and s.data.otp == {"n": 0} and saved == []
+    assert grants(http) == ["refresh_token"] and s.state == "degraded"
+    assert s.next_due() == err.value.retry_at == T0 + timedelta(seconds=30)
+    clock.advance(29)
+    with pytest.raises(Transient):
+        s.remote_token(force=True)
+    assert len(http.calls) == 1 and len(calls) == 1
+    clock.advance(1)
+    assert s.remote_token(force=True) == "ra2"
+    assert len(calls) == 2 and s.data.otp_used == [clock()]
+
+
 def test_missing_otp_state_is_otp_required_at_once():
     s, http, _, _, otp_calls = build([invalid_grant()], otp=None)
     with pytest.raises(OtpRequired):
@@ -291,7 +337,7 @@ def test_tick_never_raises(caplog):
 
     for script, kw in [([resp(503, "x")], {}), ([invalid_grant()], {"otp": None}),
                        ([], {"oauth_access": None, "oauth_refresh": None}),
-                       ([invalid_grant()], {"otp_code": boom}), ([KeyError("x")], {})]:
+                       ([invalid_grant()], {"otp_code": boom}), ([RuntimeError("unexpected")], {})]:
         s, _, _, _, _ = build(script, **kw)
         s.tick()
     assert "unexpected" in caplog.text
