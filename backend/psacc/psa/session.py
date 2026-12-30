@@ -102,14 +102,14 @@ def load_session(path: Path | None = None) -> SessionData | None:
     """None when there is no usable session (missing, corrupt or incomplete file); never raises."""
     path = path or session_path()
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         log.warning("PSA session file unreadable (%s)", type(exc).__name__)
         return None
     try:
-        return _from_json(json.loads(text))
+        return _from_json(json.loads(raw))
     except (ValueError, TypeError, OverflowError) as exc:  # JSONDecodeError is a ValueError
         log.warning("PSA session file unusable (%s)", type(exc).__name__)
         return None

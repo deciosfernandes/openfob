@@ -31,9 +31,9 @@ def test_file_is_owner_only_and_no_tmp_left(tmp_path):
         assert stat.S_IMODE((tmp_path / "s.json").stat().st_mode) == 0o600
 
 
-@pytest.mark.parametrize("text", ["", "{", "[]", '{"client_id": "x"}'])
-def test_corrupt_or_incomplete_file_is_no_session(tmp_path, text):
-    (tmp_path / "s.json").write_text(text)
+@pytest.mark.parametrize("content", [b"", b"{", b"[]", b'{"client_id": "x"}', b"\xff\xfe\x00"])
+def test_corrupt_or_incomplete_file_is_no_session(tmp_path, content):
+    (tmp_path / "s.json").write_bytes(content)
     assert load_session(tmp_path / "s.json") is None
 
 
