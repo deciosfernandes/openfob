@@ -22,6 +22,8 @@ import { useT } from '../i18n'
 import { pillState } from '../lib/pill'
 import { useStatus } from '../useStatus'
 
+// leaflet is heavy: the map loads after the rest of the dashboard
+const CarLocation = lazy(() => import('../components/CarLocation').then((m) => ({ default: m.CarLocation })))
 const BatteryChart = lazy(() => import('../components/BatteryChart').then((m) => ({ default: m.BatteryChart })))
 
 const REFRESH = 30_000
@@ -120,6 +122,14 @@ export default function Painel() {
           <QuickActions car={car} run={run} pending={pending} />
         </Section>
       </Box>
+
+      {car && (
+        <Box sx={{ mb: 1.75 }}>
+          <Suspense fallback={null}>
+            <CarLocation status={status} />
+          </Suspense>
+        </Box>
+      )}
 
       {tariff.data && (
         <Box sx={{ mb: 1.75 }}>
