@@ -117,9 +117,9 @@ def test_activate_failure_stays_visible(monkeypatch):
         activate("sms", "4321")
 
 
-def test_old_helpers_are_still_there():
+def test_pickle_file_helpers_are_gone():
     for name in ("save_otp", "load_otp", "otp_path", "new_otp_session", "RenameUnpickler"):
-        assert hasattr(otp_module, name)
+        assert not hasattr(otp_module, name)
 
 
 def _bad_response(self, param, setup=False):

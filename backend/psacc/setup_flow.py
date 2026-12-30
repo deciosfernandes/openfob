@@ -9,22 +9,22 @@ from urllib.parse import quote
 
 import requests
 
-from psacc import store
+from psacc import settings, store
 from psacc.gateway import PsaGateway
 from psacc.i18n import t
 from psacc.psa.account import Account, Notifier
 from psacc.psa.constants import AUTHORIZE_SERVICE, realm_info
 from psacc.psa.mqtt import MqttLink
-from psacc.psa.otp.otp import ConfigException, generate_code, otp_path
+from psacc.psa.otp.otp import ConfigException, generate_code
 from psacc.psa.otp.otp import activate as otp_activate
 from psacc.psa.rest import PsaRest
 from psacc.psa.session import SCOPE, Http, Session, SessionData, Transient, load_session, save_session, utcnow
 from psacc.psa.setup.app_decoder import AppCredentials, fetch_app_credentials
 from psacc.psa.setup.headless_oauth import get_oauth_code_headless
-from psacc.utils import TIMEOUT_IN_S
 
 logger = logging.getLogger(__name__)
 
+TIMEOUT_IN_S = 10
 SMS_URL = "https://api.groupe-psa.com/applications/cvs/v4/mobile/smsCode?client_id="
 # kept across a re-login of the same PSA customer: the remote (MQTT) side and the OTP do not depend on the login
 _KEPT_ON_RELOGIN = ("otp", "remote_refresh", "remote_access", "remote_at", "otp_used", "otp_rejections",
@@ -181,7 +181,7 @@ def activate_otp(sms_code: str, pin: str) -> None:
     except ConfigException:  # its message can carry the OTP server's answer
         raise ConfigException("OTP activation refused") from None
     session.otp_activated(state)
-    for legacy in (store._psa_path(), otp_path()):  # the old layer's account and OTP files
+    for legacy in (store._psa_path(), settings.DATA_DIR / "otp.bin"):  # the old layer's account and OTP files
         legacy.unlink(missing_ok=True)
 
 

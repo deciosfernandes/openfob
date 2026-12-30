@@ -213,8 +213,8 @@ def test_schedule_as_list_does_not_reject_status():
 
 
 def test_snapshot_through_rest_parses_schedule_list():
-    from psacc.psa.rest import LegacyPsaRest
-    rest = LegacyPsaRest(MagicMock(), "cid", "realm")
+    from psacc.psa.rest import PsaRest
+    rest = PsaRest(MagicMock(), MagicMock())
     rest.get = MagicMock(return_value=json.loads((DATA / "status_schedule_list.json").read_text(encoding="utf-8")))
     assert rest.status("vid").electric().charging_info().plugged is True
 

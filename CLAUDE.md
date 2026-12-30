@@ -20,10 +20,9 @@ Backend (from `backend/`, venv at `backend/.venv`; Windows paths shown, use `.ve
 .venv/Scripts/python -m pytest tests/test_decide.py::test_name -q     # single test
 .venv/Scripts/python -m ruff check psacc tests
 PSACC_FAKE=1 .venv/Scripts/python -m uvicorn psacc.main:app --port 8000   # demo mode, fake in-memory car
-.venv/Scripts/python scripts/spike_deferred.py     # real-car diagnostic (stop the app first; car plugged in)
 ```
 
-The spike has been run on the owner's car; settled facts are in `psa/NOTES.md` and must be respected:
+Settled facts about the owner's car, measured on it and recorded in `psa/NOTES.md`, must be respected:
 defer stops an ongoing charge; `charging.nextDelayedTime` is the programmed time of day as an ISO-8601
 duration (`PT10M` = 00:10), not a countdown; the car reads the program hour in **Azores local time** (no UTC
 conversion); MQTT `charging_state.cable_detected` is unreliable (0 while plugged), so `plugged`/`charging`
@@ -33,6 +32,10 @@ Dependencies: `pyproject.toml` lists them unpinned; `backend/requirements.lock` 
 installs (`pip install -c requirements.lock ./backend`). After changing dependencies, regenerate it from a
 working venv: `.venv/Scripts/python -m pip freeze --exclude-editable > requirements.lock`, drop Windows-only
 packages (`colorama`, `win32_setctime`) and re-add the two header comment lines.
+
+Tests never reach the network: `tests/conftest.py` has an autouse fixture that makes any non-loopback
+`socket.connect`/`connect_ex` raise `RuntimeError("network access in tests")`. A test that needs a PSA/Discord/GitHub
+answer stubs the transport (`tests/psa_fakes.py`: `FakeHttp`, `FakeMqtt`, `FakeClock`).
 
 Frontend (from `frontend/`):
 
@@ -56,22 +59,31 @@ Env: `PSACC_DATA_DIR` (default `./data`), `PSACC_STATIC_DIR` (built SPA, set in 
 (dev only, never in the image). Python line length 120, ruff lint.
 
 Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `umask 077`, `HOME=/home/psacc`,
-`cd /data`, then drops to `psacc` (uid 10001). Secrets under `/data` (`psa.json`, `otp.bin`, `psacc.db`,
-`certs/`) are owner-only; the APK downloaded during setup goes to `/data/apk/`.
+`cd /data`, then drops to `psacc` (uid 10001). Secrets under `/data` (`psa_session.json`, `psacc.db`,
+`certs/`) are owner-only; the APK downloaded during setup goes to `/data/apk/`. The log is `/data/logs/psacc.log`
+(rotating, 2 MB × 5, INFO); never enable DEBUG logging in production: HTTP-library debug logs can print the login
+request URL.
 
 ## Architecture (backend/psacc)
 
-- `psa/`: PSA protocol layer. `rest.py` (one retry on 401 after token refresh, one on 5xx) + `models.py`:
-  hand-written REST models (API v4.17, spec in `psa/api-b2c-v4.17.2.yaml`) that are deliberately lenient — a
-  wrong-typed leaf becomes `None` instead of rejecting the whole status (the real API differs from the spec,
-  e.g. `charging.schedule` arrives as a list). Downstream code must treat `None` as unknown, never as
-  unplugged/not charging. `RemoteClient.py`/`mqtt_request.py` send remote commands over MQTT (paho-mqtt 1.x;
-  `start()` waits up to 15 s for CONNACK; only the pending request is re-sent once after a 400, with a new
-  correlation id). `oauth.py` (`ensure_access_token()` before first use of a stored client), `otp/`, `setup/`
-  handle login, SMS OTP and app credential extraction (APK and client certificate under the data dir,
-  `setup/paths.py`). `psa_client.PSAClient` auto-persists rotated OAuth/remote tokens to the store via
-  refresh/update callbacks.
-- Multi-car: all cars come from the same PSA account (one OAuth/OTP session, one `PSAClient`, one MQTT client).
+- `psa/`: PSA protocol layer. All PSA I/O (token endpoints, REST, MQTT connect/publish, session file writes) runs on
+  one owner thread, `psa-account`, inside `account.Account` (one live `Account` at a time: stop it, run a setup step,
+  start a new one; a stopped account can neither send nor save). `session.py`: `SessionData` and the session file
+  `/data/psa_session.json` (OAuth and remote token pairs, OTP state, customer id, vehicles; mode 0600, written to a
+  temp file, fsynced and `os.replace`d; every token response is saved before the new token is used), `Session`
+  (token refresh, backoff `BACKOFF_S`, OTP budget `OTP_BUDGET` per 24 h, `OTP_RETRY_S`) and its `state`:
+  `ok | degraded | login_required | otp_required` (exposed as `psa_state` in `/api/status` and `/api/setup/state`).
+  `rest.py` (`PsaRest`, bearer from the session, one retry on 401 after invalidating the access token, one on 5xx) +
+  `models.py`: hand-written REST models (API v4.17, spec in `psa/api-b2c-v4.17.2.yaml`) that are deliberately
+  lenient — a wrong-typed leaf becomes `None` instead of rejecting the whole status (the real API differs from the
+  spec, e.g. `charging.schedule` arrives as a list). Downstream code must treat `None` as unknown, never as
+  unplugged/not charging. `commands.py`: pure builders of the MQTT command messages (a new correlation id per send);
+  `mqtt.py`: `MqttLink`, a thin paho-mqtt 1.x wrapper whose callbacks only enqueue to the account. `Account` also
+  holds the health: the `psa_auth`/OTP and MQTT-down alerts and the no-data watchdog (no successful REST read of a car
+  for 6 h) live there, with an hourly `account alive` heartbeat in the log; it re-sends the pending command once
+  after a 400 (new correlation id, only while it is younger than 30 s), and refuses the same command kind for the same car within 5 s. `otp/`, `setup/` handle SMS OTP and app
+  credential extraction (APK and client certificate under the data dir, `setup/paths.py`).
+- Multi-car: all cars come from the same PSA account (one session, one `Account`, one MQTT link).
   `AppConfig.vins` lists them (default car first, `AppConfig.vin` = default); tariff, places and global settings
   (refresh, Discord, password) are shared. Per car: `CarConfig` (automation, offset, battery limit, capacity) in
   `StateRow` `car:<vin>`, seeded on first read from the legacy `AppConfig` fields for the default car (defaults for
@@ -79,12 +91,12 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   legacy un-suffixed key, which is deleted on the first per-car write); history rows carry `vin` (activity: NULL =
   global), backfilled to the default vin at `init_db`/after login (health samples keyed by (vin, day), old rows
   `""` until backfilled). `store.for_car(vin)` returns a `CarStore` with the per-car functions bound to that car.
-- `gateway.py`: `PsaGateway(client, vin)`, the facade the rest of the app uses to read one car's state and send
-  commands; one per car, sharing the client (`fake_gateway.py` is the in-memory stand-in; `PSACC_FAKE=1` gives two
+- `gateway.py`: `PsaGateway(account, vin)`, the facade the rest of the app uses to read one car's state and send
+  commands; one per car, sharing the account (`fake_gateway.py` is the in-memory stand-in; `PSACC_FAKE=1` gives two
   fake cars `FAKEVIN1`/`FAKEVIN2`). `CarSnapshot.energy_at` is the electric
   block timestamp (freshness of `charging`), `at` the status timestamp; `merge_mqtt_event` only merges
-  `soc_batt`/`autonomy_zev`. `setup_flow.py` is the shared login/OTP flow (saves tokens after SMS request and
-  gateway start).
+  `soc_batt`/`autonomy_zev`. `setup_flow.py` is the login/SMS/PIN flow: each step runs while the account is stopped and saves the session file;
+  `build_account` makes the started account for a stored session.
 - `tariff/`: `model.py` (seasons by month, Winter Nov-May / Summer Jun-Oct, day types, period slots, dated
   prices without IVA plus `vat_pct` (default 16 %) that `price_at` adds, validation), `presets.py` (built-in "EDA
   tri-horario semanal" with the EDA 2026 BTN tri-horaria prices; "Repor" keeps the user's prices and IVA and only adds
@@ -112,9 +124,9 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
   does; changing the capacity later does not rewrite history (like trips), except the explicit
   `POST /api/charges/recalculate {since}` (Cargas button), which re-runs `refresh_session_cost` on ended sessions since
   that Azores day (overrides kept). IVA applies to tariff prices only, not to "other" place prices or overrides.
-- `poller.py`: background thread, one per car; only the default car's poller saves rotated tokens and raises the
-  account-wide health alerts (PSA auth, MQTT). It reads state (REST + MQTT pushes, MQTT handled off the paho thread), feeds the
-  engine at planned events, persists rotated tokens, raises health alerts. It wakes the car only when plugged
+- `poller.py`: background thread, one per car, doing no PSA I/O itself: it decides when to read or wake the car and
+  asks the account through the gateway (tokens and health alerts belong to the account). It reads state (REST + MQTT
+  pushes, MQTT handled off the paho thread) and feeds the engine at planned events. It wakes the car only when plugged
   in/unknown and near a planned event (plus one follow-up 3 min after each), while a verification is pending, once 10 min after the last odometer rise of an open trip (even unplugged),
   right after plug-in, or when the state is older than 60 min (a REST "unplugged" older than 60 min counts as
   unknown); while charging below an enabled battery limit, older than 15 min, and every poll within 8 % of it.

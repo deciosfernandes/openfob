@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Callable, Literal, Protocol
 
 from psacc.psa import commands
 from psacc.psa.constants import INPROGRESS
-from psacc.psa.RemoteClient import parse_event_date
 from psacc.psa.models import VehicleStatus
 
 if TYPE_CHECKING:
@@ -18,6 +17,14 @@ logger = logging.getLogger(__name__)
 
 HORN_COUNT = 2
 LIGHTS_DURATION_S = 10
+
+
+def parse_event_date(value) -> datetime:
+    """UTC timestamp of an mqtt event ('2022-03-30T12:00:52Z'), now when missing or malformed."""
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return datetime.now(timezone.utc)
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 import pytest
 
 from psacc.psa import commands
-from psacc.psa.AccountInformation import AccountInformation
 from psacc.psa.constants import DEFAULT_PRECONDITIONING_PROGRAM
 from psacc.psa.session import SessionData
 
@@ -62,9 +61,8 @@ def test_topics():
 
 
 @pytest.mark.parametrize("brand", ["AP", "AC", "DS", "OP", "VX"])
-def test_mqtt_customer_id_matches_old_account_information(brand):
-    customer_id = brand + "-abc-123"
+def test_mqtt_customer_id_maps_the_brand_prefix(brand):
+    from psacc.psa.constants import MQTT_BRANDCODE
     data = SessionData(client_id="cid", client_secret="s", realm="clientsB2CPeugeot", brand=brand,
-                       country_code="PT", customer_id=customer_id)
-    old = AccountInformation("cid", customer_id, "clientsB2CPeugeot", "PT").get_mqtt_customer_id()
-    assert commands.mqtt_customer_id(data) == old
+                       country_code="PT", customer_id=brand + "-abc-123")
+    assert commands.mqtt_customer_id(data) == MQTT_BRANDCODE[brand] + "-abc-123"

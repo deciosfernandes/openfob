@@ -16,11 +16,9 @@ dependencies = [
     "paho-mqtt>=1.5,<2",
     "cryptography",
     "pycryptodomex==3.23.0",
-    "oauth2-client",
     "androguard",
     "playwright; platform_machine != 'armv7l'",
     "itsdangerous",
-    "ruamel.yaml",
     "certifi",
     "tzdata",
 ]

@@ -188,7 +188,7 @@ def test_failed_finish_login_leaves_the_session_file_untouched(monkeypatch, answ
 def test_activate_otp_stores_state_resets_rejections_and_deletes_legacy_files(tmp_path, monkeypatch):
     save_session(_from_json(OLD))
     store.save_psa({"refresh_token": "legacy"})
-    otp_mod.otp_path().write_bytes(b"legacy")
+    (tmp_path / "otp.bin").write_bytes(b"legacy")
     seen = []
     monkeypatch.setattr(setup_flow, "otp_activate",
                         lambda sms, pin, previous: seen.append((sms, pin, previous)) or {"device_id": "dev", "Kiw": 2})

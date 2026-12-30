@@ -116,6 +116,12 @@ paho thread ─┘   one thread, one     └─ MQTT  (mwa.mpsa.com:8885)
   `fake_gateway.py` keep working. `CarSnapshot` keeps its fields.
 - The per-car `Poller` disappears. What the API uses from it (`latest()`, `start()`, `stop()`, the wake-up
   button's poke) is provided by the account/gateway; `app.state.cars` keeps its `vin -> runtime` shape.
+- **Deviation (decided while planning plan 1, built so):** the per-car `Poller` stays, as a thread that does no
+  PSA I/O itself: it decides when to read or wake and asks the owner through the gateway. Reason: the engine holds
+  its own lock while calling the gateway from timer and API threads; if the owner thread also called into the engine
+  (to feed it, or to ask `verification_pending()`), the two would deadlock. With the poller outside the owner, the
+  owner never waits on an engine. Every goal and anti-goal still holds (no PSA request or token write off the owner
+  thread). The pure-function scheduler moves to plan 2, where its rules change anyway.
 - Engines are still fed after each emitted snapshot, as the poller did. A command issued from the owner thread
   itself (engine reacting to a snapshot) runs inline instead of waiting on its own inbox.
 
@@ -273,9 +279,9 @@ Same redaction rules as today (tests in `test_logging.py` extended to the new mo
 
 One design, two plans, in order:
 
-1. **Session and transport**: session, owner, REST, MQTT, setup flow, gateway view, logging, alerts; the
-   scheduler implemented as a pure function with **today's rules** (minus the keepalive wake-up). The app is
-   deployable after this plan.
+1. **Session and transport**: session, owner, REST, MQTT, setup flow, gateway view, logging, alerts. The
+   scheduler stays in the per-car `Poller` thread with today's rules (minus the keepalive wake-up), see the
+   deviation note in 7.1; the pure-function scheduler moves to plan 2. The app is deployable after this plan.
 2. **State and scheduling**: 7.5 and the rule changes of 7.6.
 
 ## 10. Left to the builder

@@ -1,11 +1,8 @@
 import hashlib
 import logging
-import os
-import pickle
 from contextlib import contextmanager
 from secrets import token_hex, token_bytes
 from math import ceil
-from pathlib import Path
 from collections import defaultdict
 from xml.etree import cElementTree as ElT
 
@@ -17,7 +14,6 @@ from Cryptodome.Hash import SHA256
 from . import oaep
 from .load import IWData
 from .tokenizer import Tokenizer
-from ... import settings
 
 # pylint: disable=invalid-name
 TIMEOUT_IN_S = 10
@@ -353,55 +349,6 @@ def encode_oeap(text, key):
     return cipher.encrypt(text)
 
 
-def otp_path():
-    return settings.DATA_DIR / "otp.bin"
-
-
-def save_otp(obj, filename=None):
-    """Atomic, owner-only (0600) write: the OTP state is a secret."""
-    filename = Path(filename or otp_path())
-    tmp = filename.with_name(filename.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'wb') as output:
-        pickle.dump(obj, output)
-        output.flush()
-        os.fsync(output.fileno())  # survive a power cut (the OTP counter must not roll back)
-    os.replace(tmp, filename)
-
-
-class RenameUnpickler(pickle.Unpickler):
-    def find_class(self, module, name):
-        renamed_module = "psacc.psa." + module.lower()
-        return super().find_class(renamed_module, name)
-
-
-def load_otp(filename=None):
-    filename = filename or otp_path()
-    try:
-        with open(filename, 'rb') as input_file:
-            try:
-                return pickle.load(input_file)
-            except ModuleNotFoundError as ex:
-                logger.debug(ex, exc_info=True)
-                return RenameUnpickler(input_file).load()
-    except FileNotFoundError:
-        logger.debug("", exc_info=True)
-    return None
-
-
-def new_otp_session(smscode, codepin, old_otp_session: Otp = None, ):
-    if old_otp_session is None:
-        otp = Otp("bb8e981582b0f31353108fb020bead1c")
-    else:
-        otp = Otp("bb8e981582b0f31353108fb020bead1c", device_id=old_otp_session.device_id)
-    otp.smsCode = smscode
-    otp.codepin = codepin
-    otp.activation_start()
-    otp.activation_finalyze()
-    save_otp(otp)
-    return otp
-
-
 class OtpServerError(Exception):
     """Passing failure talking to the OTP server (transport or unreadable answer); the local state is fine."""
 
@@ -419,7 +366,7 @@ def _server_failures():
 
 
 def activate(sms_code: str, pin: str, previous: dict | None = None) -> dict:
-    """`new_otp_session` without the pickle file: the activated state as a plain dict (network calls).
+    """Activate a new OTP: its state as a plain dict (network calls).
 
     ConfigException: activation refused; OtpServerError: the server could not be reached or understood."""
     device_id = previous.get("device_id") if isinstance(previous, dict) else None

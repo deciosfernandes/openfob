@@ -81,13 +81,6 @@ def test_psa_file(tmp_path):
     assert store.get_psa() == {"a": 1}
 
 
-def test_otp_path_follows_data_dir(tmp_path):
-    from psacc.psa.otp import otp
-    assert otp.otp_path() == tmp_path / "otp.bin"
-    otp.save_otp({"x": 1})
-    assert otp.load_otp() == {"x": 1}
-
-
 def test_psa_corrupt_file_is_none(tmp_path):
     (tmp_path / "psa.json").write_text("{trunc", encoding="utf-8")
     assert store.get_psa() is None
@@ -134,17 +127,6 @@ def test_db_file_restricted_to_owner(tmp_path, monkeypatch):
     assert (str(db), 0o600) in chmods
     if os.name == "posix":
         assert _mode(db) == 0o600
-
-
-def test_otp_saved_atomically_owner_only(tmp_path):
-    from psacc.psa.otp import otp
-
-    otp.save_otp({"x": 1})
-    otp.save_otp({"x": 2})
-    assert otp.load_otp() == {"x": 2}
-    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("otp")] == ["otp.bin"]
-    if os.name == "posix":
-        assert _mode(tmp_path / "otp.bin") == 0o600
 
 
 def test_activity_source_defaults_to_automation():

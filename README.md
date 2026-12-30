@@ -65,8 +65,8 @@ The built-in "EDA tri-horário semanal" preset ships with the EDA 2026 BTN tri-h
 
 - **Use on your local network (LAN) only.** The app controls real cars (including unlocking them) and is
   protected by a single password. Do not expose it to the Internet.
-- **Run the diagnostic script before trusting the automation** (see below). It is the only way to confirm that
-  deferred mode stops an ongoing charge and which timezone the car uses for the programmed hour.
+- Deferred mode stops an ongoing charge and the car reads the programmed hour in Azores local time (measured on
+  the owner's car, see [Car behaviour notes](#car-behaviour-notes)); check that your own car behaves the same.
 - The PSA API is not officially intended for this use and may change without notice.
 
 ## Installation (Docker)
@@ -90,13 +90,15 @@ Open `http://<server>:3208` (host port set in `docker-compose.yml`; the containe
 4. **Automation**: check the offset (10 min), battery limit (80 %) and tariff hours; check the prices and VAT.
 5. **Settings → Places**: create Home (and Work) — "use the car's current position" is the quickest way.
 6. **Settings → Notifications** (optional): paste the Discord webhook, use "Send test" and pick the types.
-7. Run the diagnostic script (below).
 
 ### Data and backups
 
-Everything lives in `./data` (mounted at `/data` in the container): database, configuration, PSA tokens, OTP
-secret and certificates. The folder is created and restricted automatically so only the app can read it; the
-app runs as a non-root user. Back up this folder and never share it.
+Everything lives in `./data` (mounted at `/data` in the container): database, configuration, the PSA session
+(`psa_session.json`: tokens and OTP secret) and certificates. The folder is created and restricted automatically
+so only the app can read it; the app runs as a non-root user. Back up this folder and never share it.
+
+The application log is `./data/logs/psacc.log` (rotated: 2 MB, 5 files). It never contains tokens, PIN, SMS code,
+VIN or position. Keep the log level at INFO in production.
 
 ### Updating
 
@@ -109,35 +111,17 @@ docker compose up -d --build
 Data in `./data` is kept and migrated automatically (for example, history recorded before multi-car support is
 assigned to the account's first car).
 
-## Diagnostic script
+**First start after the PSA account rewrite:** the database (history, places, tariff, settings) is kept, but the
+PSA session moved to a new file (`psa_session.json`), so you must log in again once: **Settings → PSA account**,
+login, SMS code and PIN. The old `psa.json` and `otp.bin` files are deleted when the new OTP is activated. Back up
+`./data` before updating, rebuild (`docker compose up -d --build`), log in again, then check
+`./data/logs/psacc.log` for the `account alive` line.
 
-Required **once**, with the car plugged in and the battery below the limit, ideally during winter time (when
-the Azores are at UTC−1 the timezone test is conclusive). It takes 20–60 minutes because PSA rate-limits car
-wake-up requests. It uses the account's default (first) car.
+## Car behaviour notes
 
-**Stop the app first** (`docker compose down`): the script and the app must not use the same PSA credentials
-at the same time.
-
-```bash
-cd backend
-python -m venv .venv
-.venv/Scripts/pip install -e '.[dev]'          # Linux/macOS: .venv/bin/pip
-.venv/Scripts/python scripts/spike_deferred.py # Linux/macOS: .venv/bin/python
-```
-
-To share credentials with the Docker app, first point `PSACC_DATA_DIR` at the repository's `data` folder
-(PowerShell: `$env:PSACC_DATA_DIR = "..\data"`).
-
-The result is written to `spike-report.json` in the data folder, without tokens, VIN or location. Timezone
-verdict:
-
-| Result | Meaning |
-|---|---|
-| `local` | The car reads the hour in Azores local time — the automation can be used. |
-| `utc` | The car reads the hour in UTC — do not use the automation until this is fixed. |
-| `inconclusive` | The test was not conclusive (see `reason`) — run the script again. |
-
-More details in [`backend/psacc/psa/NOTES.md`](backend/psacc/psa/NOTES.md).
+How the car reads the program hour (Azores local time), what a deferred start does to an ongoing charge and which
+MQTT fields are unreliable were measured on a real car; see
+[`backend/psacc/psa/NOTES.md`](backend/psacc/psa/NOTES.md).
 
 ## Development
 
