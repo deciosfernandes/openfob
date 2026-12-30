@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 from contextlib import asynccontextmanager
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -17,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import setup_flow, store
+from . import settings, setup_flow, store
 from .api import GatewayFactory, init_state, start_car, stop_car, validation_detail
 from .api import auth as auth_api
 from .api import automation as automation_api
@@ -136,9 +137,31 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
 LOG_FORMAT = "%(levelname)s:     %(name)s - %(message)s"  # same shape as uvicorn's own lines
 
 
+def file_log_handler() -> RotatingFileHandler:
+    """Rotating INFO log at ``<DATA_DIR>/logs/psacc.log`` (2 MB x 4 backups); the file opens on first write."""
+    log_dir = settings.DATA_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        log_dir / "psacc.log", maxBytes=2_000_000, backupCount=4, encoding="utf-8", delay=True
+    )
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    return handler
+
+
 def configure_logging() -> None:
-    """App loggers at INFO to stdout (uvicorn only configures its own loggers); no-op if already configured."""
+    """App loggers at INFO to stdout and to the rotating file log (uvicorn only configures its own loggers).
+
+    Safe to call twice: ``basicConfig`` is a no-op once configured, and the file handler is added only once.
+    """
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, stream=sys.stdout)
+    root = logging.getLogger()
+    if any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+        return
+    try:
+        root.addHandler(file_log_handler())
+    except OSError as exc:
+        print(f"WARNING: no application log file ({type(exc).__name__}: {exc}); logging to stdout only", flush=True)
 
 
 def __getattr__(name: str):

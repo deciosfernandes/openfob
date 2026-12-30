@@ -1,12 +1,22 @@
 """Tokens never reach the logs; MQTT payloads only at DEBUG; the app configures root logging."""
 import logging
+from pathlib import Path
 from unittest.mock import MagicMock
 
+from psacc import main, settings
 from psacc.psa.RemoteClient import RemoteCredentials
 from tests.utils import get_rc
 
 SECRET_ACCESS = "secret-remote-access-token"
 SECRET_REFRESH = "secret-remote-refresh-token"
+
+
+def test_file_log_rotates_under_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    handler = main.file_log_handler()
+    assert Path(handler.baseFilename) == tmp_path / "logs" / "psacc.log"
+    assert (handler.maxBytes, handler.backupCount) == (2_000_000, 4)
+    assert handler.level == logging.INFO
 
 
 def _client(response: dict):
