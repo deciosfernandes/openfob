@@ -4,10 +4,14 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field, fields
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import requests
+
 from psacc import settings
+from psacc.psa.constants import realm_info
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +21,9 @@ REMOTE_KEEPALIVE_S = 6 * 3600
 BACKOFF_S = (30, 120, 600, 1800)
 OTP_BUDGET = 4  # codes per rolling 24 h
 OTP_RETRY_S = (1800, 7200)
+
+TOKEN_TIMEOUT_S = 20
+SCOPE = "openid profile"
 
 _REQUIRED = ("client_id", "client_secret", "realm", "brand", "country_code", "customer_id")
 _DATETIMES = ("oauth_expires_at", "remote_at", "otp_retry_at")
@@ -129,3 +136,124 @@ def save_session(data: SessionData, path: Path | None = None) -> None:
         f.flush()
         os.fsync(f.fileno())  # tokens rotate: a power cut must not leave a spent or empty file
     os.replace(tmp, path)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Transient(Exception):
+    """A passing failure: nothing is lost, try again at ``retry_at``."""
+
+    def __init__(self, message: str, retry_at: datetime):
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
+class LoginRequired(Exception):
+    """PSA rejected the credentials: the user must log in again."""
+
+
+class OtpRequired(Exception):
+    """The remote (MQTT) side needs an activated OTP."""
+
+
+Http = Callable[..., requests.Response]
+
+
+class Session:
+    """The single place that refreshes the OAuth pair and classifies the errors. Synchronous, not thread-safe:
+    the account owner thread is its only caller."""
+
+    def __init__(self, data: SessionData, http: Http, clock: Callable[[], datetime] = utcnow,
+                 save: Callable[[SessionData], None] = save_session,
+                 otp_code: Callable[[dict], tuple[str, dict]] | None = None):
+        self.data = data
+        self._http = http
+        self._clock = clock
+        self._save = save
+        self._otp_code = otp_code  # used by the remote token (later task)
+        self._failures = 0
+        self._retry_at: datetime | None = None
+        self._login_required = False
+        self._stale = False
+
+    def access_token(self) -> str:
+        """A valid OAuth access token; refreshes when missing, expiring or invalidated."""
+        if self._login_required:
+            raise LoginRequired("PSA login required")
+        now = self._clock()
+        data = self.data
+        if (data.oauth_access is not None and not self._stale
+                and (data.oauth_expires_at is None
+                     or data.oauth_expires_at - now > timedelta(seconds=ACCESS_MARGIN_S))):
+            return data.oauth_access
+        if self._retry_at is not None and now < self._retry_at:
+            raise Transient("PSA token endpoint backing off", self._retry_at)
+        if data.oauth_refresh is None:
+            self._login_required = True
+            raise LoginRequired("no refresh token")
+        self._apply(self._post("refresh", {"grant_type": "refresh_token", "scope": SCOPE,
+                                           "refresh_token": data.oauth_refresh}, backoff=True))
+        return self.data.oauth_access
+
+    def invalidate_access(self) -> None:
+        self._stale = True
+
+    def login_with_code(self, code: str, code_verifier: str, redirect_uri: str) -> None:
+        body = {"grant_type": "authorization_code", "code": code, "scope": SCOPE,
+                "redirect_uri": redirect_uri, "code_verifier": code_verifier}
+        payload = self._post("code", body, backoff=False)
+        self._login_required = False
+        self._apply(payload)
+
+    def _apply(self, payload: dict) -> None:
+        """Store a token response and save it; the caller only gets the token afterwards. If the save fails the
+        rotated tokens stay in memory (the old refresh token may already be spent) and the error propagates."""
+        data = self.data
+        data.oauth_access = payload["access_token"]
+        if isinstance(payload.get("refresh_token"), str):
+            data.oauth_refresh = payload["refresh_token"]
+        expires_in = payload.get("expires_in")
+        numeric = isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool)
+        data.oauth_expires_at = self._clock() + timedelta(seconds=expires_in) if numeric else None
+        self._stale = False
+        self._failures = 0
+        self._retry_at = None
+        self._save(data)
+
+    def _post(self, name: str, body: dict, backoff: bool) -> dict:
+        """POST to the token endpoint; returns the JSON of a good answer, else raises Transient or LoginRequired."""
+        url = realm_info[self.data.realm]["oauth_url"]
+        status: int | None = None
+        try:
+            response = self._http("POST", url, data=body, auth=(self.data.client_id, self.data.client_secret),
+                                  timeout=TOKEN_TIMEOUT_S)
+            status = response.status_code
+            if status >= 500 or status == 429:
+                raise ValueError("server")
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("not an object")
+        except (requests.RequestException, ValueError) as exc:
+            return self._transient(name, type(exc).__name__, status, None, None, backoff)
+        error, description = payload.get("error"), payload.get("error_description")
+        if error == "invalid_grant" or (status in (400, 401) and error):
+            log.error("PSA %s token rejected: status=%s error=%s description=%s", name, status, error, description)
+            self._login_required = True
+            raise LoginRequired(f"PSA rejected the {name} token: {error}")
+        if status != 200 or not isinstance(payload.get("access_token"), str):
+            return self._transient(name, "UnexpectedAnswer", status, error, description, backoff)
+        log.info("PSA %s token ok: status=%s", name, status)
+        return payload
+
+    def _transient(self, name: str, cls: str, status: int | None, error, description, backoff: bool):
+        now = self._clock()
+        delay = BACKOFF_S[min(self._failures, len(BACKOFF_S) - 1)]
+        retry_at = now + timedelta(seconds=delay)
+        if backoff:
+            self._failures += 1
+            self._retry_at = retry_at
+        log.error("PSA %s token failed (will retry): class=%s status=%s error=%s description=%s",
+                  name, cls, status, error, description)
+        raise Transient(f"PSA {name} token failed: {cls}", retry_at)
