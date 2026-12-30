@@ -108,9 +108,18 @@ def build_account(data: SessionData, notifier: Notifier | None = None) -> Accoun
 
 def load_gateways(notifier: Notifier | None = None) -> dict[str, PsaGateway] | None:
     """One gateway per car of the account, sharing one account owner (default car first); None without a usable
-    session (no file, no refresh token, no car) or without a default car."""
+    session (no file, no refresh token, no car), without a default car, or when none of the stored cars is in the
+    session."""
     data, cfg = load_session(), store.get_config()
     if data is None or not data.oauth_refresh or not data.vehicles or not cfg.vin:
         return None
+    listed = {v.get("vin") for v in data.vehicles}
+    vins = [vin for vin in _car_vins(data) if vin in listed]  # a stored car the session does not list: no gateway
+    if not vins:
+        return None
     account = build_account(data, notifier)
-    return {vin: PsaGateway(account, vin) for vin in _car_vins(data)}
+    try:
+        return {vin: PsaGateway(account, vin) for vin in vins}
+    except BaseException:
+        account.stop()  # a started owner nobody references would keep talking to PSA
+        raise

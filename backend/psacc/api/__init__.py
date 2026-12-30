@@ -188,30 +188,45 @@ def stop_car(app: FastAPI) -> None:
         _shutdown(_install(state, {}))
 
 
+def _listed(loaded: CarGateway | Mapping[str, CarGateway] | None) -> list[CarGateway]:
+    if loaded is None:
+        return []
+    return list(loaded.values()) if isinstance(loaded, Mapping) else [loaded]
+
+
 def start_car(app: FastAPI) -> None:
     """(Re)build one gateway, engine and poller per car from the stored PSA account. The cars share one account
     owner (``psacc.psa.account.Account``), which saves the rotated tokens and raises the account-wide alerts.
 
-    The new runtime is built first and swapped in at once (requests never see a transient "no account"), then
-    the old one is shut down before the new pollers start, so only one poller/engine ever commands each car.
+    The old runtime (pollers, engines, account) is shut down completely before the factory builds the new one:
+    never two live accounts on one session file, at the cost of a few seconds with no car runtime. If building
+    fails part-way, whatever was built is closed (its account stopped) and the app is left with no cars.
     """
     state = app.state
     with state.car_lock:
-        try:
-            gateways = _gateways(state.gateway_factory())
-        except Exception as exc:
-            logger.warning("could not load the PSA gateway: %s", type(exc).__name__)
-            gateways = {}
+        _shutdown(_install(state, {}))
+        loaded = None
         cars: dict[str, CarRuntime] = {}
-        for vin, gateway in gateways.items():
-            notifier = CarNotifier(state.notifier, f"{_car_name(gateway)}: ") if len(gateways) > 1 else state.notifier
-            car_store = store.for_car(vin)
-            engine = Engine(gateway, notifier, cars=car_store)
-            poller = Poller(gateway, engine, state.notifier, cars=car_store)
-            cars[vin] = CarRuntime(vin, gateway, engine, poller)
+        try:
+            loaded = state.gateway_factory()
+            gateways = _gateways(loaded)
+            for vin, gateway in gateways.items():
+                notifier = (CarNotifier(state.notifier, f"{_car_name(gateway)}: ") if len(gateways) > 1
+                            else state.notifier)
+                car_store = store.for_car(vin)
+                engine = Engine(gateway, notifier, cars=car_store)
+                poller = Poller(gateway, engine, state.notifier, cars=car_store)
+                cars[vin] = CarRuntime(vin, gateway, engine, poller)
+        except Exception as exc:
+            logger.warning("could not build the car runtime: %s", type(exc).__name__)
+            for rt in cars.values():
+                rt.poller.stop()
+                rt.engine.close()
+            _close_gateways(_listed(loaded))  # every gateway the factory gave, built into a runtime or not
+            cars = {}
         if not cars:
             logger.info("no PSA account configured, car features disabled")
-        _shutdown(_install(state, cars))
+        _install(state, cars)
         for rt in cars.values():
             rt.poller.start()
 

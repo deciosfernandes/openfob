@@ -74,6 +74,10 @@ SESSION = {"client_id": "cid", "client_secret": "cs", "realm": "clientsB2CPeugeo
 class StubAccount:
     def __init__(self, data, notifier):
         self.data, self.notifier = data, notifier
+        self.stops = 0
+
+    def stop(self, timeout=5):
+        self.stops += 1
 
 
 def stub_build(monkeypatch) -> list[StubAccount]:
@@ -114,6 +118,48 @@ def test_load_gateways_one_started_account_shared_by_every_car_default_first(mon
     assert len(built) == 1 and built[0].notifier is notifier
     assert built[0].data.vehicles == SESSION["vehicles"]
     assert all(isinstance(g, PsaGateway) and g.account is built[0] and g.vin == vin for vin, g in gateways.items())
+
+
+def test_load_gateways_builds_no_account_when_the_car_list_fails(monkeypatch):
+    built = stub_build(monkeypatch)
+    save_session(_from_json(SESSION))
+    _set_default_vin("VF3A")
+
+    def locked(data):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(setup_flow, "_car_vins", locked)
+    with pytest.raises(RuntimeError):
+        setup_flow.load_gateways()
+    assert built == []
+
+
+def test_load_gateways_stops_the_account_when_building_the_gateways_fails(monkeypatch):
+    built = stub_build(monkeypatch)
+    save_session(_from_json(SESSION))
+    _set_default_vin("VF3A")
+
+    def boom(account, vin):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(setup_flow, "PsaGateway", boom)
+    with pytest.raises(RuntimeError):
+        setup_flow.load_gateways()
+    assert len(built) == 1 and built[0].stops == 1
+
+
+def test_load_gateways_skips_stored_vins_the_session_does_not_list(monkeypatch):
+    built = stub_build(monkeypatch)
+    save_session(_from_json(SESSION))
+    cfg = store.get_config()
+    cfg.vin, cfg.vins = "VF3A", ["VF3A", "VF3X"]
+    store.save_config(cfg)
+    assert list(setup_flow.load_gateways()) == ["VF3A"]
+    assert store.get_config().vins == ["VF3A", "VF3X"]  # the stored config is not rewritten
+    cfg.vin, cfg.vins = "VF3X", ["VF3X"]
+    store.save_config(cfg)
+    assert setup_flow.load_gateways() is None
+    assert len(built) == 1  # no account for a session without any of the configured cars
 
 
 def test_build_account_wires_one_clock_the_session_file_and_the_notifier(monkeypatch):

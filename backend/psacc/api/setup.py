@@ -121,7 +121,7 @@ def setup_otp(body: OtpIn, request: Request) -> dict:
     except Exception as exc:
         logger.warning("activate_otp failed: %s", type(exc).__name__)
         raise HTTPException(400, t("setup.otp_failed", error=type(exc).__name__)) from None
-    start_car(request.app)  # new PSAClient: auth flags reset, MQTT restarted with the new OTP
+    start_car(request.app)  # stops the old account, then builds a fresh one (state, MQTT) from the session
     return {"ok": True}
 
 

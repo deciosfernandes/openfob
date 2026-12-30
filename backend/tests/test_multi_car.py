@@ -2,12 +2,13 @@
 
 import dataclasses
 import sqlite3
+import threading
 from datetime import date, datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from psacc import settings, store
+from psacc import api, settings, store
 from psacc.api import CarNotifier
 from psacc.fake_gateway import FakeGateway, default_snapshot
 from psacc.gateway import PsaGateway
@@ -271,3 +272,36 @@ def test_shutdown_stops_the_shared_account_once():
         assert list(c.app.state.cars) == ["VINA", "VINB", "VINC"]
         assert account.stops == 0
     assert account.stops == 1
+
+
+def test_failed_start_stops_the_new_account_and_leaves_no_cars(monkeypatch):
+    account = StopCountingAccount()
+    gateways = {"VINA": PsaGateway(account, "VINA"), "VINB": PsaGateway(account, "VINB")}
+    real_engine, built = api.Engine, []
+
+    def engine(gateway, notifier, cars):
+        if built:
+            raise RuntimeError("database is locked")  # the second car fails
+        built.append(real_engine(gateway, notifier, cars=cars))
+        return built[-1]
+
+    monkeypatch.setattr(api, "Engine", engine)
+    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+        assert account.stops == 1
+        assert c.app.state.cars == {} and c.app.state.gateway is None and c.app.state.poller is None
+        assert not [t for t in threading.enumerate() if t.name.startswith("poller-")]
+    assert account.stops == 1
+
+
+def test_previous_account_is_stopped_before_the_factory_builds_the_next():
+    accounts: list[StopCountingAccount] = []
+    previous_stopped: list[bool] = []
+
+    def factory():
+        previous_stopped.append(all(a.stops == 1 for a in accounts))
+        accounts.append(StopCountingAccount())
+        return {"VINA": PsaGateway(accounts[-1], "VINA")}
+
+    with TestClient(create_app("sqlite://", factory), headers={CSRF_HEADER: "1"}) as c:
+        api.start_car(c.app)
+        assert previous_stopped == [True, True] and accounts[0].stops == 1 and accounts[1].stops == 0
