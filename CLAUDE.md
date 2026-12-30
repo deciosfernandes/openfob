@@ -84,7 +84,9 @@ request URL.
   carried by the runtime via `app.state.psa_auth_episode` into the account built after a setup step, so a rebuild
   neither repeats the alert nor loses the "restored" message; `otp_required` with no OTP state ever activated alerts
   nothing), the MQTT-down alert and the no-data watchdog (no successful REST read of a car
-  for 6 h) live there, with an hourly `account alive` heartbeat in the log; it re-sends the pending command once
+  for 6 h) live there, with an hourly `account alive` heartbeat in the log and an INFO `obs rest|mqtt` line per
+  change of what a source reports (SoC; REST charge status and plugged; the MQTT `charging_state` scalars in
+  `OBS_MQTT_FIELDS`; unknown `-`; `car<index>`, never VIN or position); it re-sends the pending command once
   after a 400 (new correlation id, only while it is younger than 30 s), and refuses the same command kind for the same car within 5 s. `otp/`, `setup/` handle SMS OTP and app
   credential extraction (APK and client certificate under the data dir, `setup/paths.py`).
 - Multi-car: all cars come from the same PSA account (one session, one `Account`, one MQTT link).

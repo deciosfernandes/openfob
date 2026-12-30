@@ -543,11 +543,19 @@ def test_observation_logged_once_per_change_without_vin(make, caplog):
     env.mqtt.fire_message(EVENTS, event(soc=48))
     env.mqtt.fire_message(EVENTS, event(soc=48))
     env.mqtt.fire_message(EVENTS, event(soc=47, date="2026-11-12T15:05:00Z"))
+    env.mqtt.fire_message(EVENTS, event(soc=47, date="2026-11-12T15:05:00Z"))
+    charging = {**event()["charging_state"], "soc_batt": 47, "cable_detected": 1, "mode": "x y", "rate": None}
+    del charging["remaining_time"]
+    env.mqtt.fire_message(EVENTS, event(soc=47, date="2026-11-12T15:05:00Z", charging_state=charging))
     settle(env.account)
     obs = [r.getMessage() for r in caplog.records if r.getMessage().startswith("obs ")]
-    assert obs == ["obs rest soc=51 at=2026-11-12T14:42:37Z car1",
-                   "obs mqtt soc=48 at=2026-11-12T15:00:00Z car1",
-                   "obs mqtt soc=47 at=2026-11-12T15:05:00Z car1"]
+    mqtt = "available=1 cable_detected=0 mode=0 type=0 hmi_state=1 rate=28 remaining_time=280 aff=1"
+    assert obs == ["obs rest soc=51 status=InProgress plugged=True at=2026-11-12T14:42:37Z car1",
+                   f"obs mqtt soc=48 {mqtt} at=2026-11-12T15:00:00Z car1",
+                   f"obs mqtt soc=47 {mqtt} at=2026-11-12T15:05:00Z car1",
+                   # a change in any logged field is a change; free text and missing values are "-"
+                   "obs mqtt soc=47 available=1 cable_detected=1 mode=- type=0 hmi_state=1 rate=- remaining_time=- "
+                   "aff=1 at=2026-11-12T15:05:00Z car1"]
     assert all(r.levelno == logging.INFO for r in caplog.records if r.getMessage().startswith("obs "))
     assert not any("VIN1" in r.getMessage() for r in caplog.records if r.levelno >= logging.INFO)
 

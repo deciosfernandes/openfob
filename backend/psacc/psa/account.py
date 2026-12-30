@@ -37,6 +37,8 @@ MQTT_DOORS_LOCKING_STATE = {1: True, 3: False}  # 1 = Locked, 3 = Unlocked
 MQTT_DOWN_ALERT_AFTER = timedelta(minutes=15)
 NO_DATA_ALERT_AFTER = timedelta(hours=6)
 HEARTBEAT_EVERY = timedelta(hours=1)
+# scalar charging fields of an mqtt event logged in the "obs mqtt" line (evidence for merging REST and MQTT state)
+OBS_MQTT_FIELDS = ("available", "cable_detected", "mode", "type", "hmi_state", "rate", "remaining_time", "aff")
 _AUTH_STATES = ("login_required", "otp_required")
 _AUTH_ALERT = {"login_required": "alert.psa_auth", "otp_required": "alert.psa_otp"}
 _SESSION_ERRORS = (Transient, LoginRequired, OtpRequired)
@@ -71,6 +73,14 @@ def _dict(value) -> dict:
 
 def _stamp(at: datetime) -> str:
     return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _scalar(value) -> str:
+    """A number, bool or short code word as is (12 chars at most: never a 17-char VIN); anything else (missing,
+    free text, sub-objects) is "-"."""
+    if isinstance(value, (bool, int, float)) or (isinstance(value, str) and value.isalnum() and len(value) <= 12):
+        return str(value)
+    return "-"
 
 
 class Account:
@@ -110,7 +120,7 @@ class Account:
         self._last_sent: dict[tuple[str, str], datetime] = {}
         self._pending: _Pending | None = None
         self._wakeups: tuple[datetime, ...] = ()
-        self._observed: dict[tuple[str, str], tuple[float | None, datetime]] = {}
+        self._observed: dict[tuple[str, str], tuple[str, datetime]] = {}
         self._tick_gate: datetime | None = None
         self._mqtt_started = False  # connect() returned once: from then on reconnecting is paho's job
         self._connect_failures = 0
@@ -433,7 +443,8 @@ class Account:
             snap = dataclasses.replace(snap, locked=lock[0])
         self._latest = {**self._latest, vin: snap}
         self._last_rest_ok = {**self._last_rest_ok, vin: self._clock()}
-        self._observe("rest", vin, snap.soc, snap.energy_at or snap.at)
+        self._observe("rest", vin, snap.soc, snap.energy_at or snap.at,
+                      f"status={_scalar(snap.charge_status)} plugged={_scalar(snap.plugged)}")
         return snap
 
     def _send(self, cmd: Command) -> bool:
@@ -582,22 +593,25 @@ class Account:
         last = self._latest.get(vin)
         if last is None:
             return  # nothing to merge into before the first REST read: the next poll catches up
-        snap = merge_mqtt_event(last, {**data, "charging_state": _dict(data.get("charging_state"))})
+        charging_state = _dict(data.get("charging_state"))
+        snap = merge_mqtt_event(last, {**data, "charging_state": charging_state})
         if snap is None:
             return
         self._latest = {**self._latest, vin: snap}
-        self._observe("mqtt", vin, snap.soc, snap.at)
+        self._observe("mqtt", vin, snap.soc, snap.at,
+                      " ".join(f"{k}={_scalar(charging_state.get(k))}" for k in OBS_MQTT_FIELDS))
         for cb in self._subscribers.get(vin, ()):
             try:
                 cb(snap)
             except Exception:
                 logger.exception("snapshot subscriber failed")
 
-    def _observe(self, source: str, vin: str, soc: float | None, at: datetime) -> None:
-        """One INFO line per changed (SoC, source timestamp) per source and car."""
+    def _observe(self, source: str, vin: str, soc: float | None, at: datetime, fields: str) -> None:
+        """One INFO line per change of any logged value (SoC, charging ``fields``, source timestamp) per source and
+        car. Scalars only: never the VIN, the position or a sub-object."""
         key = (source, vin)
-        if self._observed.get(key) == (soc, at):
+        line = f"soc={'?' if soc is None else f'{soc:g}'} {fields}"
+        if self._observed.get(key) == (line, at):
             return
-        self._observed = {**self._observed, key: (soc, at)}
-        logger.info("obs %s soc=%s at=%s %s", source, "?" if soc is None else f"{soc:g}", _stamp(at),
-                    self._car(vin))
+        self._observed = {**self._observed, key: (line, at)}
+        logger.info("obs %s %s at=%s %s", source, line, _stamp(at), self._car(vin))
