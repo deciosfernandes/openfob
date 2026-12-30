@@ -180,6 +180,10 @@ def _run_headless_oauth(auth_url: str, email: str, password: str,  # pylint: dis
                 form_error = f"Headless OAuth failed: {fe}"
             except Exception:  # pylint: disable=broad-except
                 logger.debug("Could not check for form errors", exc_info=True)
+            # What the page said and where it stopped (host and path only: the query carries the OAuth request).
+            where = urlparse(page.url)
+            logger.warning("Headless OAuth stopped at %s%s: %s", where.netloc, where.path,
+                           (form_error or "no error shown on the page")[:300])
             raise HeadlessOAuthError(
                 form_error or "Headless OAuth failed: could not capture authorization code.",
                 url=page.url, html=page.content(), logs=console_logs,
