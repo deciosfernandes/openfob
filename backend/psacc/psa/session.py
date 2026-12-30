@@ -245,9 +245,11 @@ class Session:
         return self._otp_grant()
 
     def otp_activated(self, otp: dict) -> None:
-        """A new OTP state from the activation wizard: forget the rejections and the retry schedule."""
+        """A new OTP state from the activation wizard: forget the rejections, the retry schedule and the codes spent
+        (an explicit human re-activation resets the budget)."""
         data = self.data
         data.otp = otp
+        data.otp_used = []
         data.otp_rejections = 0
         data.otp_retry_at = None
         self._otp_required = False

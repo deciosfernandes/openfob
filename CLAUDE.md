@@ -71,7 +71,8 @@ request URL.
   start a new one; a stopped account can neither send nor save). `session.py`: `SessionData` and the session file
   `/data/psa_session.json` (OAuth and remote token pairs, OTP state, customer id, vehicles; mode 0600, written to a
   temp file, fsynced and `os.replace`d; every token response is saved before the new token is used), `Session`
-  (token refresh, backoff `BACKOFF_S`, OTP budget `OTP_BUDGET` per 24 h, `OTP_RETRY_S`) and its `state`:
+  (token refresh, backoff `BACKOFF_S`, OTP budget `OTP_BUDGET` per 24 h, reset by a new
+  activation `otp_activated()`, `OTP_RETRY_S`) and its `state`:
   `ok | degraded | login_required | otp_required` (exposed as `psa_state` in `/api/status` and `/api/setup/state`).
   `rest.py` (`PsaRest`, bearer from the session, one retry on 401 after invalidating the access token, one on 5xx) +
   `models.py`: hand-written REST models (API v4.17, spec in `psa/api-b2c-v4.17.2.yaml`) that are deliberately

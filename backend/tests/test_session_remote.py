@@ -372,6 +372,17 @@ def test_otp_activated_resets_rejections():
     assert s.state == "ok"
 
 
+def test_otp_activated_resets_the_otp_budget():
+    used = [T0 - timedelta(hours=h) for h in (20, 10, 5, 1)]
+    s, http, saved, _, otp_calls = build([invalid_grant(), invalid_grant(), resp(200, REMOTE_GOOD)], otp_used=used)
+    with pytest.raises(Transient):
+        s.remote_token(force=True)  # the budget is spent
+    s.otp_activated({"n": 5})  # the owner redid SMS + PIN
+    assert saved[-1].otp_used == [] and saved[-1].otp == {"n": 5}  # one save
+    assert s.remote_token(force=True) == "ra2"  # a new activation may spend a code at once
+    assert otp_calls == [{"n": 5}]
+
+
 def test_three_rejections_survive_a_restart():
     s, http, _, _, otp_calls = build([], otp_rejections=3)
     assert s.state == "otp_required"
