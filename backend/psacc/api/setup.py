@@ -131,6 +131,7 @@ def setup_state(request: Request) -> dict:
     cfg = store.get_config()
     return {
         "psa_connected": gateway is not None and gateway.auth_ok(),
+        "psa_state": gateway.psa_state() if gateway is not None else "login_required",
         "otp_ready": otp_path().exists(),
         "vin": cfg.vin,  # the default car
         "vins": list(request.app.state.cars) or cfg.vins or ([cfg.vin] if cfg.vin else []),

@@ -26,12 +26,11 @@ from psacc.i18n import (
 from psacc.main import CSRF_HEADER, create_app
 from psacc.notify import NOTIFICATION_TYPES, DiscordNotifier
 from psacc.places import Place
-from psacc.psa.RemoteClient import RemoteException
 from psacc.store import AppConfig, CarConfig
 from psacc.tariff.model import Season, Slot, Tariff
 from psacc.tariff.presets import EDA_TRI_SEMANAL
 from tests import test_engine as te
-from tests import test_poller as tp
+from tests import test_account_health as tah
 
 PASSWORD = "segredo123"
 
@@ -247,13 +246,13 @@ def test_engine_activity_and_discord_texts_follow_language():
     assert "Cable plugged in" in te.messages()
 
 
-def test_poller_alert_follows_language():
+def test_account_alert_follows_language():
     store.init_db("sqlite://")
     set_locale(language="en")
-    poller, gateway, _, notifier = tp.make(tp.Clock(tp.THU_0648))
-    gateway.raise_next = RemoteException("otp")
-    poller.run_once()
-    assert notifier.alerts == ["🔑 PSACC: PSA session expired, sign in again in Settings"]
+    env = tah.Env()
+    env.session.state = "login_required"
+    env.tick(60)
+    assert env.sent == [("psa_auth", "🔑 PSACC: PSA session expired, sign in again in Settings")]
 
 
 def test_discord_test_message_follows_language(monkeypatch):

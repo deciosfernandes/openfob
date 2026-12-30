@@ -50,6 +50,7 @@ def status(request: Request) -> dict:
             "last_command": cars.get_last_command() if cars is not None else None,
             "mqtt_connected": gateway is not None and gateway.mqtt_connected(),
             "psa_connected": gateway is not None and gateway.auth_ok(),
+            "psa_state": gateway.psa_state() if gateway is not None else "login_required",
             "updated_at": now,
         }
     )

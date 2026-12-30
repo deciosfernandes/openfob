@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from psacc import settings, store
 from psacc.api import CarNotifier
 from psacc.fake_gateway import FakeGateway, default_snapshot
+from psacc.gateway import PsaGateway
 from psacc.history.charges import ChargeSession
 from psacc.main import CSRF_HEADER, create_app
 from psacc.store import AppConfig, CarConfig, Override
@@ -208,7 +209,6 @@ def test_runtimes_are_isolated_per_car(client, gateways):
         assert rt.gateway is gateways[vin]
         assert rt.engine.gateway is gateways[vin] and rt.poller.gateway is gateways[vin]
         assert rt.engine.cars.vin == vin and rt.poller.cars.vin == vin
-    assert runtimes["VINA"].poller.health_alerts and not runtimes["VINB"].poller.health_alerts
     assert client.app.state.engine is runtimes["VINA"].engine  # backward-compatible default car
 
 
@@ -233,3 +233,41 @@ def test_fake_mode_has_two_cars(monkeypatch):
         assert [x["vin"] for x in cars] == ["FAKEVIN1", "FAKEVIN2"]
         assert [x["name"] for x in cars] == ["Peugeot e-208", "Peugeot e-2008"]
         assert c.app.state.cars["FAKEVIN1"].gateway.snap.soc != c.app.state.cars["FAKEVIN2"].gateway.snap.soc
+
+
+class StopCountingAccount:
+    """The account two PsaGateways share: reads answer at once, stop() is counted."""
+
+    def __init__(self):
+        self.stops = 0
+
+    def read(self, vin, wake=False):
+        return default_snapshot(vin)
+
+    def send(self, cmd):
+        return True
+
+    def state(self):
+        return "ok"
+
+    def mqtt_connected(self):
+        return True
+
+    def vehicle(self, vin):
+        return None
+
+    def subscribe(self, vin, cb):
+        pass
+
+    def stop(self, timeout=5):
+        self.stops += 1
+
+
+def test_shutdown_stops_the_shared_account_once():
+    account = StopCountingAccount()
+    gateways = {"VINA": PsaGateway(account, "VINA"), "VINB": PsaGateway(account, "VINB"), "VINC": FakeGateway(
+        default_snapshot("VINC"))}  # a gateway without an account is skipped
+    with TestClient(create_app("sqlite://", lambda: gateways), headers={CSRF_HEADER: "1"}) as c:
+        assert list(c.app.state.cars) == ["VINA", "VINB", "VINC"]
+        assert account.stops == 0
+    assert account.stops == 1

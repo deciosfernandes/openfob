@@ -73,6 +73,9 @@ class FakeGateway:
     def auth_ok(self) -> bool:
         return self.auth_up
 
+    def psa_state(self) -> str:
+        return "ok"
+
     def subscribe(self, cb: Callable[[CarSnapshot], None]) -> None:
         self._subscribers.append(cb)
 

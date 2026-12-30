@@ -195,6 +195,7 @@ def test_status_shape(logged):
         "last_command",
         "mqtt_connected",
         "psa_connected",
+        "psa_state",
         "updated_at",
         "where",
         "place_name",
@@ -209,6 +210,7 @@ def test_status_shape(logged):
     assert body["period"] in ("vazio", "cheias", "ponta")
     assert body["automation"] == {"enabled": True, "battery_limit_enabled": True, "offset_min": 10, "battery_limit": 80}
     assert body["mqtt_connected"] is True
+    assert body["psa_state"] == "ok"
     assert body["next_event"]["action"] in ("charge", "defer")
     assert datetime.fromisoformat(body["next_event"]["at"]).utcoffset() is not None
     assert datetime.fromisoformat(body["updated_at"]).utcoffset() is not None
@@ -372,6 +374,15 @@ def test_without_psa_account_car_endpoints_503():
         assert c.post("/api/control/charge-now").status_code == 503
         status = c.get("/api/status").json()
         assert status["car"] is None and status["mqtt_connected"] is False
+        assert status["psa_state"] == "login_required"
+        assert c.get("/api/setup/state").json()["psa_state"] == "login_required"
+
+
+def test_psa_state_reports_the_gateway_state(logged):
+    assert logged.get("/api/setup/state").json()["psa_state"] == "ok"
+    logged.app.state.gateway.psa_state = lambda: "otp_required"
+    assert logged.get("/api/setup/state").json()["psa_state"] == "otp_required"
+    assert logged.get("/api/status").json()["psa_state"] == "otp_required"
 
 
 def test_otp_activation_rebuilds_gateway(logged, monkeypatch):

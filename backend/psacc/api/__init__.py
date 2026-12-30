@@ -17,9 +17,9 @@ from pydantic import BaseModel, ValidationError
 
 from .. import store
 from ..automation.engine import Engine
-from ..gateway import CarGateway, PsaGateway
+from ..gateway import CarGateway
 from ..i18n import CATALOGUE, Locale, current_locale, fmt_num, t
-from ..poller import Poller, psa_token_saver
+from ..poller import Poller
 from ..settings import TZ
 
 logger = logging.getLogger(__name__)
@@ -152,12 +152,13 @@ def _car_name(gateway: CarGateway) -> str:
 
 
 def _close_gateways(gateways: list[CarGateway]) -> None:
-    clients = {id(g.client): g.client for g in gateways if isinstance(g, PsaGateway)}  # the cars share one client
-    for client in clients.values():
+    """Stops each distinct PSA account once (the cars share it); gateways without one (fakes) are skipped."""
+    accounts = {id(a): a for g in gateways if (a := getattr(g, "account", None)) is not None}
+    for account in accounts.values():
         try:
-            client.remote_client.stop()  # MQTT of a replaced client must not keep running
+            account.stop()  # the owner thread and MQTT of a replaced account must not keep running
         except Exception as exc:
-            logger.warning("could not stop MQTT: %s", type(exc).__name__)
+            logger.warning("could not stop the PSA account: %s", type(exc).__name__)
 
 
 def _shutdown(runtimes: list[CarRuntime]) -> None:
@@ -188,9 +189,8 @@ def stop_car(app: FastAPI) -> None:
 
 
 def start_car(app: FastAPI) -> None:
-    """(Re)build one gateway, engine and poller per car from the stored PSA account; a fresh PSAClient resets auth
-    flags. The cars share the PSA client and its MQTT connection; only the default car's poller saves the rotated
-    tokens and raises the account-wide health alerts.
+    """(Re)build one gateway, engine and poller per car from the stored PSA account. The cars share one account
+    owner (``psacc.psa.account.Account``), which saves the rotated tokens and raises the account-wide alerts.
 
     The new runtime is built first and swapped in at once (requests never see a transient "no account"), then
     the old one is shut down before the new pollers start, so only one poller/engine ever commands each car.
@@ -204,13 +204,10 @@ def start_car(app: FastAPI) -> None:
             gateways = {}
         cars: dict[str, CarRuntime] = {}
         for vin, gateway in gateways.items():
-            primary = not cars
             notifier = CarNotifier(state.notifier, f"{_car_name(gateway)}: ") if len(gateways) > 1 else state.notifier
-            save_tokens = psa_token_saver(gateway.client) if primary and isinstance(gateway, PsaGateway) else None
             car_store = store.for_car(vin)
             engine = Engine(gateway, notifier, cars=car_store)
-            poller = Poller(gateway, engine, state.notifier, save_tokens=save_tokens, health_alerts=primary,
-                            cars=car_store)
+            poller = Poller(gateway, engine, state.notifier, cars=car_store)
             cars[vin] = CarRuntime(vin, gateway, engine, poller)
         if not cars:
             logger.info("no PSA account configured, car features disabled")

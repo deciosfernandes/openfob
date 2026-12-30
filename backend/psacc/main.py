@@ -57,11 +57,11 @@ class SpaStaticFiles(StaticFiles):
         return await super().get_response("index.html", scope)
 
 
-def _default_gateway_factory():
-    """The real PSA gateways (one per car of the account), or two in-memory fake cars when PSACC_FAKE=1 (UI
-    development without a PSA account)."""
+def _default_gateway_factory(notifier):
+    """The real PSA gateways (one per car of the account, their account alerting through ``notifier``), or two
+    in-memory fake cars when PSACC_FAKE=1 (UI development without a PSA account)."""
     if os.environ.get("PSACC_FAKE") != "1":
-        return setup_flow.load_gateways
+        return lambda: setup_flow.load_gateways(notifier.send)
     logger.warning("PSACC_FAKE=1: using FAKE in-memory cars, no PSA account is used. Never enable in production.")
     home = {"latitude": 37.7412, "longitude": -25.6756}
     gateways = {
@@ -86,7 +86,7 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         notifier = QueuedNotifier(discord)
-        init_state(app, gateway_factory or _default_gateway_factory(), notifier)
+        init_state(app, gateway_factory or _default_gateway_factory(notifier), notifier)
         start_car(app)
         try:
             yield

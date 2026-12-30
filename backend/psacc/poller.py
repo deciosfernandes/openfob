@@ -1,9 +1,11 @@
-"""Poller: refreshes the car state, feeds the automation engine and raises health alerts.
+"""Poller: refreshes the car state and feeds the automation engine (PSA tokens and health alerts belong to the
+account owner, ``psacc.psa.account``).
 
 The background thread wakes at ``min(next refresh, next planned charge/defer event + 5 s)`` and for every
-MQTT-pushed snapshot. Pushed snapshots are queued by the subscriber (which runs on the paho network thread)
+MQTT-pushed snapshot. Pushed snapshots are queued by the subscriber (which runs on the account owner thread)
 and handed to ``Engine.on_status`` on the poller thread only, because the engine holds its lock across
-REST calls. Pushes still queued when a poll fetched a REST snapshot are discarded (see ``_discard_pushed``).
+calls that block on the owner. Pushes still queued when a poll fetched a REST snapshot are discarded (see
+``_discard_pushed``).
 
 Every poll reads PSA's REST state; only some polls also wake the car (``refresh=True``), because each wakeup
 costs the 12 V battery and is rate-limited by PSA. A wakeup happens only while the cable is plugged in or its
@@ -21,18 +23,13 @@ import threading
 from datetime import datetime, timedelta
 from typing import Callable
 
-from oauth2_client.credentials_manager import OAuthError
-
 from . import store
 from .automation.engine import Engine, Notifier, utcnow
 from .gateway import CarGateway, CarSnapshot
-from .i18n import t
-from .psa.RemoteClient import RemoteException
 from .tariff.schedule import planned_events
 
 logger = logging.getLogger(__name__)
 
-MQTT_DOWN_ALERT_AFTER = timedelta(minutes=15)
 EVENT_DELAY = timedelta(seconds=5)  # wake just after a planned event so decide() already sees the new mode
 SETTLE_S = 20  # wait after a wakeup before re-fetching the REST state
 WAKE_AFTER_EVENT = timedelta(minutes=15)
@@ -42,21 +39,6 @@ CHARGING_STALE_AFTER = timedelta(minutes=15)  # charging below the battery limit
 NEAR_LIMIT_PCT = 8  # within this many % of the limit while charging: wake on every poll (a 15 min read gains ~6 %)
 MAX_SLEEP_S = 60  # re-plan at least this often (config/tariff changes, clock jumps)
 ERROR_BACKOFF_S = 5
-AUTH_ERRORS = (RemoteException, OAuthError)
-
-
-def psa_token_saver(client) -> Callable[[], None]:
-    """Persist the PSA credentials whenever their serialized form changed (tokens rotate at runtime)."""
-    last = store.get_psa()
-
-    def save() -> None:
-        nonlocal last
-        current = client.to_dict()
-        if current != last:
-            store.save_psa(current)
-            last = current
-
-    return save
 
 
 class Poller:
@@ -67,21 +49,17 @@ class Poller:
         notifier: Notifier,
         clock: Callable[[], datetime] = utcnow,
         wait: Callable[[float], bool] | None = None,
-        save_tokens: Callable[[], None] | None = None,
         settle_s: float = SETTLE_S,
-        health_alerts: bool = True,
         cars: store.CarStore | None = None,
     ):
         self.gateway = gateway
         self.cars = cars or store.for_car(gateway.vin)
-        self.health_alerts = health_alerts  # PSA auth/MQTT are account-wide: only the default car's poller alerts
         self.engine = engine
         self.notifier = notifier
         self._clock = clock
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._wait = wait or self._stop.wait  # returns True when the poller is stopping
-        self._save_tokens = save_tokens
         self.settle_s = settle_s
         self._pushed: queue.Queue[CarSnapshot] = queue.Queue()
         self._thread: threading.Thread | None = None
@@ -90,9 +68,6 @@ class Poller:
         self._last_wakeup: datetime | None = None
         self._followed_up: set[datetime] = set()  # planned events whose follow-up wakeup was done (or skipped)
         self._force_wake = False  # cable just plugged in: poll and wake now
-        self._auth_alerted = False
-        self._mqtt_down_since: datetime | None = None
-        self._mqtt_alerted = False
         gateway.subscribe(self._on_push)
 
     def latest(self) -> CarSnapshot | None:
@@ -113,24 +88,16 @@ class Poller:
         refresh = (poll_due or urgent) and self._wake_wanted(now, urgent)
         if refresh:
             self._last_wakeup = now  # even on failure: never hammer the rate-limited wakeup
-        snap, auth_error = None, False
+        snap = None
         try:
             snap = self._fetch(refresh)
-        except AUTH_ERRORS:
-            logger.exception("PSA authentication failed")
-            auth_error = True
         except Exception:
             logger.exception("car snapshot failed")
         if self._stop.is_set():
-            return  # stopped (replaced) while fetching: its gateway, engine and tokens are no longer current
-        if self.health_alerts:
-            self._guard(self._check_auth, auth_error)
-            self._guard(self._check_mqtt, now)
+            return  # stopped (replaced) while fetching: its gateway and engine are no longer current
         if snap is not None:
             self._discard_pushed()
             self._guard(self._handle, snap)
-        if self._save_tokens is not None and not self._stop.is_set():
-            self._guard(self._save_tokens)
 
     def next_wake(self) -> datetime:
         now = self._clock()
@@ -218,29 +185,9 @@ class Poller:
         except Exception:
             logger.exception("%s failed", getattr(fn, "__name__", fn))
 
-    # ---- health alerts: one per episode -------------------------------------------------------------
-
-    def _check_auth(self, auth_error: bool) -> None:
-        if not auth_error and self.gateway.auth_ok():
-            self._auth_alerted = False
-            return
-        if not self._auth_alerted:
-            self._auth_alerted = True
-            self.notifier.send("psa_auth", t("alert.psa_auth"))
-
-    def _check_mqtt(self, now: datetime) -> None:
-        if self.gateway.mqtt_connected():
-            self._mqtt_down_since, self._mqtt_alerted = None, False
-            return
-        if self._mqtt_down_since is None:
-            self._mqtt_down_since = now
-        if not self._mqtt_alerted and now - self._mqtt_down_since >= MQTT_DOWN_ALERT_AFTER:
-            self._mqtt_alerted = True
-            self.notifier.send("mqtt", t("alert.mqtt"))
-
     # ---- background thread ----------------------------------------------------------------------------
 
-    def _on_push(self, snap: CarSnapshot) -> None:  # paho network thread: queue only, never block
+    def _on_push(self, snap: CarSnapshot) -> None:  # account owner thread: queue only, never block
         self._pushed.put(snap)
         self._wake.set()
 

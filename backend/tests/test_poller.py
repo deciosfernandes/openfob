@@ -5,14 +5,9 @@ from datetime import datetime, timedelta
 import pytest
 
 from psacc import settings, store
-from psacc.poller import Poller, psa_token_saver
-from psacc.psa.RemoteClient import RemoteException
+from psacc.poller import Poller
 from psacc.settings import TZ
 from tests.fakes import FakeGateway
-
-ALERT_AUTH = "🔑 PSACC: sessão PSA expirada, refaça o login em Definições"
-ALERT_MQTT = "📡 PSACC: ligação MQTT à PSA em baixo há mais de 15 min; os comandos ao carro podem falhar."
-
 
 @pytest.fixture(autouse=True)
 def db(tmp_path, monkeypatch):
@@ -111,81 +106,12 @@ def test_refresh_every_refresh_min_with_settled_refetch():
     assert len(engine.statuses) == 3 and poller.latest() is gateway.snap
 
 
-def test_auth_error_alerts_once():
-    clock = Clock(THU_0648)
-    poller, gateway, engine, notifier = make(clock)
-    gateway.raise_next = RemoteException("otp")
-    for _ in range(3):
-        poller.run_once()
-        clock.advance(minutes=5)
-    assert notifier.alerts == [ALERT_AUTH]
-    assert notifier.kinds == ["psa_auth"]
-    assert engine.statuses == [] and poller.latest() is None
-    gateway.raise_next = None
-    poller.run_once()  # recovered: the episode ends
-    gateway.auth_up = False  # token refresh failed without an exception
-    poller.run_once()
-    poller.run_once()
-    assert notifier.alerts == [ALERT_AUTH, ALERT_AUTH]
-
-
 def test_other_errors_do_not_alert_and_do_not_raise():
     clock = Clock(THU_0648)
     poller, gateway, engine, notifier = make(clock)
     gateway.raise_next = RuntimeError("PSA status unavailable")
     poller.run_once()
     assert notifier.alerts == [] and engine.statuses == []
-
-
-def test_mqtt_down_15_min_alerts_once():
-    clock = Clock(THU_0648)
-    poller, gateway, _, notifier = make(clock)
-    gateway.mqtt_up = False
-    for _ in range(3):  # 0, 7, 14 min
-        poller.run_once()
-        clock.advance(minutes=7)
-    assert notifier.alerts == []
-    clock.now = THU_0648 + timedelta(minutes=15, seconds=1)
-    poller.run_once()
-    clock.advance(minutes=10)
-    poller.run_once()
-    assert notifier.alerts == [ALERT_MQTT]
-    assert notifier.kinds == ["mqtt"]
-    gateway.mqtt_up = True
-    poller.run_once()
-    gateway.mqtt_up = False
-    poller.run_once()
-    clock.advance(minutes=16)
-    poller.run_once()
-    assert notifier.alerts == [ALERT_MQTT, ALERT_MQTT]
-
-
-def test_token_saver_persists_rotated_tokens(monkeypatch):
-    saved = []
-    monkeypatch.setattr(store, "save_psa", saved.append)
-
-    class Client:
-        tokens = {"refresh_token": "a"}
-
-        def to_dict(self):
-            return dict(self.tokens)
-
-    monkeypatch.setattr(store, "get_psa", lambda: {"refresh_token": "a"})
-    client = Client()
-    save = psa_token_saver(client)
-    save()
-    assert saved == []
-    client.tokens = {"refresh_token": "b"}
-    save()
-    save()
-    assert saved == [{"refresh_token": "b"}]
-
-
-def test_run_once_saves_tokens():
-    calls = []
-    poller, *_ = make(Clock(THU_0648), save_tokens=lambda: calls.append(1))
-    poller.run_once()
-    assert calls == [1]
 
 
 def test_mqtt_push_handled_on_poller_thread_and_stop_is_prompt():
@@ -224,25 +150,11 @@ def test_push_during_settle_wait_does_not_override_fresh_rest_snapshot():
     assert poller.latest() is fresh
 
 
-def test_failing_engine_does_not_skip_token_saving():
-    calls = []
-    poller, _, engine, _ = make(Clock(THU_0648), save_tokens=lambda: calls.append(1))
-
-    def boom(snap):
-        raise RuntimeError("engine")
-
-    engine.on_status = boom
-    poller.run_once()
-    assert calls == [1]
-
-
 def test_poller_stopped_during_fetch_does_not_act():
-    # replaced while a poll was in flight: no engine feed, no alerts, no token save over the new account
+    # replaced while a poll was in flight: no engine feed, no alerts
     clock = Clock(THU_0648)
-    saved = []
     gateway = RecordingGateway()
-    gateway.auth_up = False
-    poller, _, engine, notifier = make(clock, gateway=gateway, settle_s=0, save_tokens=lambda: saved.append(1))
+    poller, _, engine, notifier = make(clock, gateway=gateway, settle_s=0)
     real_snapshot = gateway.snapshot
 
     def slow_snapshot(refresh=False):
@@ -252,7 +164,6 @@ def test_poller_stopped_during_fetch_does_not_act():
     gateway.snapshot = slow_snapshot
     poller.run_once()
     assert engine.statuses == []
-    assert saved == []
     assert notifier.alerts == []
     assert poller.latest() is None
 

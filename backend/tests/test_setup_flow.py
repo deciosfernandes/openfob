@@ -4,6 +4,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from psacc import settings, setup_flow, store
+from psacc.gateway import PsaGateway
+from psacc.psa.account import Account
+from psacc.psa.session import _from_json, save_session
 from psacc.psa.setup.headless_oauth import HeadlessOAuthError
 
 
@@ -62,10 +65,73 @@ def test_finish_login_without_start_raises():
         setup_flow.finish_login("x")
 
 
-def test_load_gateways_none_without_config():
+SESSION = {"client_id": "cid", "client_secret": "cs", "realm": "clientsB2CPeugeot", "brand": "peugeot",
+           "country_code": "PT", "customer_id": "AP-1", "oauth_refresh": "r",
+           "vehicles": [{"vin": "VF3A", "id": "ida", "brand": "PEUGEOT", "label": "e-208"},
+                        {"vin": "VF3B", "id": "idb", "brand": "PEUGEOT", "label": "e-2008"}]}
+
+
+class StubAccount:
+    def __init__(self, data, notifier):
+        self.data, self.notifier = data, notifier
+
+
+def stub_build(monkeypatch) -> list[StubAccount]:
+    built: list[StubAccount] = []
+    monkeypatch.setattr(setup_flow, "build_account",
+                        lambda data, notifier=None: built.append(StubAccount(data, notifier)) or built[-1])
+    return built
+
+
+def _set_default_vin(vin):
+    cfg = store.get_config()
+    cfg.vin = vin
+    store.save_config(cfg)
+
+
+def test_load_gateways_none_without_a_usable_session(monkeypatch):
+    built = stub_build(monkeypatch)
+    _set_default_vin("VF3A")
+    assert setup_flow.load_gateways() is None  # no session file
+    save_session(_from_json({**SESSION, "oauth_refresh": None}))
     assert setup_flow.load_gateways() is None
-    store.save_psa({"refresh_token": "r"})  # psa but no vin
+    save_session(_from_json({**SESSION, "vehicles": []}))
     assert setup_flow.load_gateways() is None
+    save_session(_from_json(SESSION))
+    _set_default_vin("")
+    assert setup_flow.load_gateways() is None  # no default car configured
+    assert built == []
+
+
+def test_load_gateways_one_started_account_shared_by_every_car_default_first(monkeypatch):
+    built = stub_build(monkeypatch)
+    save_session(_from_json(SESSION))
+    _set_default_vin("VF3B")
+    notifier = object()
+    gateways = setup_flow.load_gateways(notifier)
+    assert list(gateways) == ["VF3B", "VF3A"]
+    assert store.get_config().vins == ["VF3B", "VF3A"]  # stored from then on
+    assert len(built) == 1 and built[0].notifier is notifier
+    assert built[0].data.vehicles == SESSION["vehicles"]
+    assert all(isinstance(g, PsaGateway) and g.account is built[0] and g.vin == vin for vin, g in gateways.items())
+
+
+def test_build_account_wires_one_clock_the_session_file_and_the_notifier(monkeypatch):
+    from psacc.psa.otp.otp import generate_code
+    from psacc.psa.session import save_session as real_save
+
+    monkeypatch.setattr(Account, "start", lambda self: None)  # no owner thread, no I/O
+    sent = []
+    data = _from_json(SESSION)
+    account = setup_flow.build_account(data, notifier=lambda kind, msg: sent.append((kind, msg)))
+    session = account._session
+    assert session.data is data
+    assert session._clock is account._clock
+    assert session._save is real_save and session._otp_code is generate_code
+    assert account._rest.session is session and account._rest.http is session._http
+    account._notifier("mqtt", "x")
+    assert sent == [("mqtt", "x")]
+    account.stop()
 
 
 def test_request_sms_on_stored_client_refreshes_access_token_first(monkeypatch):
@@ -133,25 +199,6 @@ def test_request_sms_persists_rotated_tokens(monkeypatch, post_ok):
         with pytest.raises(Exception):
             setup_flow.request_sms()
     assert store.get_psa()["refresh_token"] == "rotated-refresh"
-
-
-def test_load_gateways_persists_tokens_rotated_by_start(monkeypatch):
-    from psacc.psa.RemoteClient import RemoteClient
-
-    store.save_psa(STORED)
-    cfg = store.get_config()
-    cfg.vin = "VF3TEST"
-    store.save_config(cfg)
-
-    def fake_start(self):
-        self.manager.refresh_token = "rotated-refresh"
-        self.remoteCredentials.refresh_token = "rotated-remote"
-        return True
-
-    monkeypatch.setattr(RemoteClient, "start", fake_start)
-    assert setup_flow.load_gateways() is not None
-    saved = store.get_psa()
-    assert (saved["refresh_token"], saved["remote_refresh_token"]) == ("rotated-refresh", "rotated-remote")
 
 
 def test_finish_login_stores_every_car_and_backfills_history(monkeypatch):

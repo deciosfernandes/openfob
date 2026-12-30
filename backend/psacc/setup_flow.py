@@ -2,10 +2,16 @@
 import logging
 from dataclasses import dataclass
 
+import requests
+
 from psacc import store
 from psacc.gateway import PsaGateway
 from psacc.i18n import t
-from psacc.psa.otp.otp import load_otp, new_otp_session
+from psacc.psa.account import Account, Notifier
+from psacc.psa.mqtt import MqttLink
+from psacc.psa.otp.otp import generate_code, load_otp, new_otp_session
+from psacc.psa.rest import PsaRest
+from psacc.psa.session import Session, SessionData, load_session, save_session, utcnow
 from psacc.psa.setup.app_decoder import InitialSetup
 from psacc.psa.setup.headless_oauth import get_oauth_code_headless
 from psacc.psa_client import PSAClient
@@ -76,27 +82,35 @@ def activate_otp(sms_code: str, pin: str) -> None:
     new_otp_session(sms_code, pin, load_otp())
 
 
-def _car_vins(client: PSAClient) -> list[str]:
+def _car_vins(data: SessionData) -> list[str]:
     """The account's cars, default first. Before multi-car only the default vin was stored: the others come from
-    the vehicle list saved with the account (and are stored from then on)."""
+    the vehicle list saved with the account session (and are stored from then on)."""
     cfg = store.get_config()
     if not cfg.vins:
-        cfg.vins = [cfg.vin, *(car.vin for car in client.vehicles_list if car.vin != cfg.vin)]
+        others = (v["vin"] for v in data.vehicles if isinstance(v.get("vin"), str) and v["vin"] != cfg.vin)
+        cfg.vins = [cfg.vin, *others]
         store.save_config(cfg)
     return cfg.vins
 
 
-def load_gateways() -> dict[str, PsaGateway] | None:
-    """One gateway per car of the account, sharing one PSA client and MQTT connection (default car first)."""
-    data, cfg = store.get_psa(), store.get_config()
-    if data is None or not cfg.vin:
+def build_account(data: SessionData, notifier: Notifier | None = None) -> Account:
+    """The started account owner for a stored session: one HTTP session, one clock, one MQTT link."""
+    http = requests.Session().request
+    clock = utcnow  # the same clock for the session and the account
+    session = Session(data, http, clock=clock, save=save_session, otp_code=generate_code)
+    account: Account | None = None
+    link = MqttLink(lambda: account.on_mqtt_connect(), lambda rc: account.on_mqtt_disconnect(rc),
+                    lambda topic, payload: account.on_mqtt_message(topic, payload))  # paho calls them after start()
+    account = Account(session, PsaRest(session, http), link, clock=clock, notifier=notifier)
+    account.start()
+    return account
+
+
+def load_gateways(notifier: Notifier | None = None) -> dict[str, PsaGateway] | None:
+    """One gateway per car of the account, sharing one account owner (default car first); None without a usable
+    session (no file, no refresh token, no car) or without a default car."""
+    data, cfg = load_session(), store.get_config()
+    if data is None or not data.oauth_refresh or not data.vehicles or not cfg.vin:
         return None
-    client = PSAClient.from_dict(data)
-    client.manager.refresh_callbacks.append(lambda: store.save_psa(client.to_dict()))
-    client.remote_client.remoteCredentials.update_callbacks.append(lambda: store.save_psa(client.to_dict()))
-    try:
-        if not client.remote_client.start():
-            logger.warning("MQTT did not connect at startup")
-    finally:
-        store.save_psa(client.to_dict())  # start() refreshes (and so rotates) the PSA tokens
-    return {vin: PsaGateway(client, vin) for vin in _car_vins(client)}
+    account = build_account(data, notifier)
+    return {vin: PsaGateway(account, vin) for vin in _car_vins(data)}

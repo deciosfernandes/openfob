@@ -1,15 +1,18 @@
+from __future__ import annotations
+
 import dataclasses
 import logging
-import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Literal, Protocol
+from typing import TYPE_CHECKING, Callable, Literal, Protocol
 
-from psacc.psa.constants import DELAYED_CHARGE, IMMEDIATE_CHARGE, INPROGRESS
+from psacc.psa import commands
+from psacc.psa.constants import INPROGRESS
 from psacc.psa.RemoteClient import parse_event_date
 from psacc.psa.models import VehicleStatus
-from psacc.psa_client import PSAClient
-from psacc.utils import RateLimitException
+
+if TYPE_CHECKING:
+    from psacc.psa.account import Account
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +61,8 @@ class CarGateway(Protocol):
     def mqtt_connected(self) -> bool: ...
 
     def auth_ok(self) -> bool: ...  # False while PSA rejects our tokens (login/OTP must be redone)
+
+    def psa_state(self) -> str: ...  # ok | degraded | login_required | otp_required
 
     def subscribe(self, cb: Callable[[CarSnapshot], None]) -> None: ...  # MQTT-pushed snapshots
 
@@ -142,90 +147,64 @@ def merge_mqtt_event(last: CarSnapshot, data: dict) -> CarSnapshot | None:
 
 
 class PsaGateway:
-    """CarGateway over the PSA REST API (state) and MQTT (commands, pushed events).
+    """CarGateway of one car, a thin view over the account owner that does all PSA I/O.
 
-    MQTT vehicle events are merged into the last REST snapshot without any network call (they arrive on the
-    paho network thread) and handed to the subscribers, which must not block: they run under ``_lock`` so that
-    a push merged onto an older snapshot is always handed over before ``snapshot()`` installs a newer one.
+    ``snapshot`` blocks on the owner (which applies the "newer MQTT lock state wins" rule and remembers the last
+    snapshot); subscribers registered here run on the owner thread and must only hand the snapshot over.
     """
 
-    def __init__(self, client: PSAClient, vin: str):
-        self.client = client
+    def __init__(self, account: Account, vin: str):
+        self.account = account
         self.vin = vin
-        self._subscribers: list[Callable[[CarSnapshot], None]] = []
-        self._last: CarSnapshot | None = None
-        self._lock = threading.Lock()  # _last is shared by the paho thread and the poller/engine threads
-        self._remote.on_event.append(self._on_mqtt_event)
-
-    @property
-    def _remote(self):
-        return self.client.remote_client
 
     def name(self) -> str | None:
         """Brand and label as the PSA account lists the car (e.g. "Peugeot e-208"), None if unknown."""
-        car = self.client.vehicles_list.get_car_by_vin(self.vin)
+        car = self.account.vehicle(self.vin)
         if car is None:
             return None
-        brand = str(car.brand).strip().title() if car.brand else ""  # PSA sends e.g. "PEUGEOT"
-        label = str(car.label).strip() if car.label else ""
+        brand = str(car["brand"]).strip().title() if car.get("brand") else ""  # PSA sends e.g. "PEUGEOT"
+        label = str(car["label"]).strip() if car.get("label") else ""
         return f"{brand} {label}".strip() or None
 
     def snapshot(self, refresh: bool = False) -> CarSnapshot:
-        if refresh:
-            try:
-                self._remote.wakeup(self.vin)
-            except RateLimitException:
-                logger.warning("wakeup rate limited, fetching without it")
-        status = self.client.get_vehicle_info(self.vin)
-        if status is None:
-            raise RuntimeError("PSA status unavailable")
-        snap = snapshot_from_status(self.vin, status)
-        # mqtt is live while the rest api lags behind, so a newer mqtt lock state wins
-        mqtt_lock, mqtt_at = self._remote.lock_state.get(self.vin), self._remote.lock_state_at.get(self.vin)
-        if mqtt_lock is not None and mqtt_at is not None and mqtt_at > snap.at:
-            snap = dataclasses.replace(snap, locked=mqtt_lock == "Locked")
-        with self._lock:
-            self._last = snap
-        return snap
+        from psacc.psa.account import AccountBusy
 
-    def _on_mqtt_event(self, data: dict) -> None:
-        if data.get("vin") != self.vin:
-            return
-        with self._lock:
-            if self._last is None:
-                return  # before the first REST snapshot there is nothing to merge into: the next poll catches up
-            snap = merge_mqtt_event(self._last, data)
-            if snap is None:
-                return
-            self._last = snap
-            for cb in list(self._subscribers):
-                try:
-                    cb(snap)
-                except Exception:
-                    logger.exception("snapshot subscriber failed")
+        try:
+            return self.account.read(self.vin, wake=refresh)
+        except AccountBusy as exc:
+            raise RuntimeError("PSA status unavailable") from exc
+
+    def _send(self, cmd: commands.Command) -> bool:
+        from psacc.psa.account import AccountBusy
+
+        try:
+            return self.account.send(cmd)
+        except AccountBusy:
+            return False
 
     def set_charge_mode(self, mode: Literal["charge", "defer"], program_hour: tuple[int, int]) -> bool:
-        charge_type = IMMEDIATE_CHARGE if mode == "charge" else DELAYED_CHARGE
-        return self._remote.veh_charge_request(self.vin, program_hour[0], program_hour[1], charge_type)
+        return self._send(commands.charge(self.vin, program_hour[0], program_hour[1], mode))
 
     def precondition(self, on: bool) -> bool:
-        return self._remote.preconditioning(self.vin, on)
+        return self._send(commands.precondition(self.vin, on, None))  # the account fills the remembered programs
 
     def lock(self, locked: bool) -> bool:
-        return self._remote.lock_door(self.vin, locked)
+        return self._send(commands.lock(self.vin, locked))
 
     def horn(self) -> bool:
-        return self._remote.horn(self.vin, HORN_COUNT)
+        return self._send(commands.horn(self.vin, HORN_COUNT))
 
     def lights(self) -> bool:
-        return self._remote.lights(self.vin, LIGHTS_DURATION_S)
+        return self._send(commands.lights(self.vin, LIGHTS_DURATION_S))
 
     def mqtt_connected(self) -> bool:
-        mqtt_client = self._remote.mqtt_client
-        return mqtt_client is not None and mqtt_client.is_connected()
+        return self.account.mqtt_connected()
+
+    def psa_state(self) -> str:
+        return self.account.state()
 
     def auth_ok(self) -> bool:
-        return not (self.client.manager.auth_failed is True or self._remote.auth_failed is True)
+        return self.account.state() in ("ok", "degraded")
 
     def subscribe(self, cb: Callable[[CarSnapshot], None]) -> None:
-        self._subscribers.append(cb)
+        self.account.subscribe(self.vin, cb)

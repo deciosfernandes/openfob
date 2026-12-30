@@ -4,7 +4,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from psacc.gateway import PsaGateway, snapshot_from_status
+import pytest
+
+from psacc.gateway import HORN_COUNT, LIGHTS_DURATION_S, PsaGateway, merge_mqtt_event, snapshot_from_status
+from psacc.psa import commands
+from psacc.psa.account import AccountBusy
 from psacc.psa.models import VehicleStatus
 from tests.fakes import FakeGateway
 
@@ -57,34 +61,107 @@ def test_unknown_enum_kept():
     assert snapshot_from_status("VIN", VehicleStatus.model_validate(raw)).charge_status == "SomethingNew"
 
 
-def test_set_charge_mode_maps_to_mqtt():
-    client = MagicMock()
-    gateway = PsaGateway(client, "VIN1")
-    result = gateway.set_charge_mode("defer", (0, 10))
-    client.remote_client.veh_charge_request.assert_called_once_with("VIN1", 0, 10, "delayed")
-    assert result is client.remote_client.veh_charge_request.return_value
-    gateway.set_charge_mode("charge", (6, 50))
-    client.remote_client.veh_charge_request.assert_called_with("VIN1", 6, 50, "immediate")
+class StubAccount:
+    """Records what the gateway asks of the account owner."""
+
+    def __init__(self, snap=None, state="ok", vehicle=None):
+        self.snap = snap
+        self._state = state
+        self._vehicle = vehicle
+        self.reads: list[tuple[str, bool]] = []
+        self.sent: list[commands.Command] = []
+        self.subscribed: list[tuple[str, object]] = []
+        self.busy = False
+        self.mqtt_up = True
+
+    def read(self, vin, wake=False):
+        self.reads.append((vin, wake))
+        if self.busy:
+            raise AccountBusy("PSA account busy")
+        return self.snap
+
+    def send(self, cmd):
+        if self.busy:
+            raise AccountBusy("PSA account busy")
+        self.sent.append(cmd)
+        return True
+
+    def state(self):
+        return self._state
+
+    def mqtt_connected(self):
+        return self.mqtt_up
+
+    def vehicle(self, vin):
+        return self._vehicle
+
+    def subscribe(self, vin, cb):
+        self.subscribed.append((vin, cb))
 
 
-def test_newer_mqtt_lock_state_overrides_rest():
-    client = MagicMock()
-    client.get_vehicle_info.return_value = load("status_v4_17.json")  # Locked at 10:15:30
-    client.remote_client.lock_state = {"VIN": "Unlocked"}
-    client.remote_client.lock_state_at = {"VIN": datetime(2024, 8, 1, 11, 0, tzinfo=timezone.utc)}
-    gateway = PsaGateway(client, "VIN")
-    assert gateway.snapshot().locked is False
-    client.remote_client.lock_state_at = {"VIN": datetime(2024, 8, 1, 10, 0, tzinfo=timezone.utc)}
-    assert gateway.snapshot().locked is True
+def test_commands_map_to_builders():
+    account = StubAccount()
+    gateway = PsaGateway(account, "VIN1")
+    assert gateway.set_charge_mode("defer", (0, 10)) is True
+    assert gateway.set_charge_mode("charge", (6, 50)) is True
+    assert gateway.precondition(True) is True
+    assert gateway.lock(False) is True
+    assert gateway.horn() is True
+    assert gateway.lights() is True
+    assert account.sent == [
+        commands.charge("VIN1", 0, 10, "defer"),
+        commands.charge("VIN1", 6, 50, "charge"),
+        commands.precondition("VIN1", True, None),
+        commands.lock("VIN1", False),
+        commands.horn("VIN1", HORN_COUNT),
+        commands.lights("VIN1", LIGHTS_DURATION_S),
+    ]
 
 
-def test_snapshot_refresh_wakes_up():
-    client = MagicMock()
-    client.get_vehicle_info.return_value = load("status_v4_17.json")
-    client.remote_client.lock_state = {}
-    client.remote_client.lock_state_at = {}
-    PsaGateway(client, "VIN").snapshot(refresh=True)
-    client.remote_client.wakeup.assert_called_once_with("VIN")
+def test_snapshot_delegates_to_account_read():
+    snap = snapshot_from_status("VIN", load("status_v4_17.json"))
+    account = StubAccount(snap)
+    gateway = PsaGateway(account, "VIN")
+    assert gateway.snapshot() is snap
+    assert gateway.snapshot(refresh=True) is snap
+    assert account.reads == [("VIN", False), ("VIN", True)]
+
+
+def test_account_busy_makes_commands_false_and_snapshot_unavailable():
+    account = StubAccount()
+    account.busy = True
+    gateway = PsaGateway(account, "VIN")
+    assert gateway.set_charge_mode("charge", (1, 0)) is False
+    assert gateway.precondition(False) is False
+    assert gateway.lock(True) is False
+    assert gateway.horn() is False
+    assert gateway.lights() is False
+    with pytest.raises(RuntimeError, match="PSA status unavailable") as info:
+        gateway.snapshot()
+    assert type(info.value) is RuntimeError  # not the AccountBusy itself
+
+
+@pytest.mark.parametrize("state, ok", [("ok", True), ("degraded", True), ("login_required", False),
+                                       ("otp_required", False)])
+def test_auth_ok_true_for_ok_and_degraded_false_otherwise(state, ok):
+    gateway = PsaGateway(StubAccount(state=state), "VIN")
+    assert gateway.auth_ok() is ok
+    assert gateway.psa_state() == state
+
+
+def test_name_mqtt_and_subscribe_come_from_the_account():
+    account = StubAccount(vehicle={"vin": "VIN", "id": "x", "brand": "PEUGEOT", "label": " e-208 "})
+    gateway = PsaGateway(account, "VIN")
+    assert gateway.name() == "Peugeot e-208"
+    assert PsaGateway(StubAccount(vehicle=None), "VIN").name() is None
+    assert PsaGateway(StubAccount(vehicle={"vin": "VIN"}), "VIN").name() is None
+    assert gateway.mqtt_connected() is True
+    account.mqtt_up = False
+    assert gateway.mqtt_connected() is False
+    cb = object()
+    gateway.subscribe(cb)
+    assert account.subscribed == [("VIN", cb)]
+    assert gateway.account is account
 
 
 def test_fake_gateway_effect_and_failures():
@@ -99,72 +176,33 @@ def test_fake_gateway_effect_and_failures():
     assert fake.calls == [("set_charge_mode", "charge", (1, 0))] * 2
     fake.emit(dataclasses.replace(fake.snap, soc=80.0))
     assert received[0].soc == 80.0 and fake.snapshot().soc == 80.0
-
-
-def _mqtt_gateway():
-    client = MagicMock()
-    client.get_vehicle_info.return_value = load("status_v4_17.json")  # 61.5 %, plugged, InProgress at 10:15:30
-    client.remote_client.lock_state = {}
-    client.remote_client.lock_state_at = {}
-    client.remote_client.on_event = []
-    gateway = PsaGateway(client, "VIN")
-    received = []
-    gateway.subscribe(received.append)
-    return gateway, client, received
+    assert fake.psa_state() == "ok"
 
 
 def test_mqtt_event_merges_into_last_snapshot():
-    gateway, client, received = _mqtt_gateway()
-    on_event = client.remote_client.on_event[0]
-    on_event({"vin": "VIN", "date": "2024-08-01T11:00:00Z", "charging_state": {"soc_batt": 70, "autonomy_zev": 150}})
-    assert received == []  # nothing to merge into before the first REST snapshot
-    rest = gateway.snapshot()
-    on_event({"vin": "OTHER", "date": "2024-08-01T11:00:00Z", "charging_state": {"soc_batt": 70}})
-    on_event({"vin": "VIN", "date": "2024-08-01T10:00:00Z", "charging_state": {"soc_batt": 70}})  # older than REST
-    on_event({"vin": "VIN", "date": "2024-08-01T11:00:00Z", "charging_state": {"rate": 0}})  # nothing usable
-    assert received == []
-    on_event({"vin": "VIN", "date": "2024-08-01T11:00:00Z", "charging_state": {"soc_batt": 70, "autonomy_zev": 150}})
-    assert received[-1] == dataclasses.replace(rest, at=datetime(2024, 8, 1, 11, tzinfo=timezone.utc), soc=70.0,
-                                               range_km=150)
-    count = len(received)
-    on_event({"vin": "VIN", "date": "2024-08-01T11:05:00Z", "charging_state": {"cable_detected": 0}})
-    assert len(received) == count  # cable_detected is not a plug indicator: nothing usable
+    rest = snapshot_from_status("VIN", load("status_v4_17.json"))  # 61.5 %, plugged, InProgress at 10:15:30
+    assert merge_mqtt_event(rest, {"vin": "VIN", "date": "2024-08-01T10:00:00Z",
+                                   "charging_state": {"soc_batt": 70}}) is None  # older than REST
+    assert merge_mqtt_event(rest, {"vin": "VIN", "date": "2024-08-01T11:00:00Z",
+                                   "charging_state": {"rate": 0}}) is None  # nothing usable
+    merged = merge_mqtt_event(rest, {"vin": "VIN", "date": "2024-08-01T11:00:00Z",
+                                     "charging_state": {"soc_batt": 70, "autonomy_zev": 150}})
+    assert merged == dataclasses.replace(rest, at=datetime(2024, 8, 1, 11, tzinfo=timezone.utc), soc=70.0,
+                                         range_km=150)
+    assert merge_mqtt_event(merged, {"vin": "VIN", "date": "2024-08-01T11:05:00Z",
+                                     "charging_state": {"cable_detected": 0}}) is None  # not a plug indicator
 
 
 def test_real_mqtt_event_keeps_rest_plugged_and_charging():
     """Owner run: the car WAS plugged in, yet MQTT said cable_detected=0 (rate=28, remaining_time=280)."""
-    gateway, client, received = _mqtt_gateway()
-    rest = gateway.snapshot()  # REST: plugged, InProgress
+    rest = snapshot_from_status("VIN", load("status_v4_17.json"))  # REST: plugged, InProgress
     event = json.loads((DATA / "mqtt_event_e208.json").read_text(encoding="utf-8"))
     assert event["charging_state"]["cable_detected"] == 0
-    client.remote_client.on_event[0](event)
-    merged = received[-1]
+    merged = merge_mqtt_event(rest, event)
     assert (merged.soc, merged.range_km) == (48.0, 134)
     assert (merged.plugged, merged.charging, merged.charge_status, merged.charge_rate_kmh) == (
         rest.plugged, rest.charging, rest.charge_status, rest.charge_rate_kmh)
     assert merged.energy_at == rest.energy_at
-
-
-def test_mqtt_event_subscriber_errors_are_contained():
-    gateway, client, received = _mqtt_gateway()
-    gateway.subscribe(lambda snap: 1 / 0)
-    gateway.snapshot()
-    client.remote_client.on_event[0]({"vin": "VIN", "date": "2024-08-01T11:00:00Z",
-                                      "charging_state": {"soc_batt": 70}})
-    assert received[-1].soc == 70.0
-
-
-def test_auth_ok_reflects_token_refresh_failures():
-    client = MagicMock()
-    client.manager.auth_failed = False
-    client.remote_client.auth_failed = False
-    gateway = PsaGateway(client, "VIN")
-    assert gateway.auth_ok() is True
-    client.remote_client.auth_failed = True
-    assert gateway.auth_ok() is False
-    client.remote_client.auth_failed = False
-    client.manager.auth_failed = True
-    assert gateway.auth_ok() is False
 
 
 def test_schedule_as_list_does_not_reject_status():
