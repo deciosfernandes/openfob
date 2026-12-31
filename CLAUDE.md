@@ -25,8 +25,9 @@ PSACC_FAKE=1 .venv/Scripts/python -m uvicorn psacc.main:app --port 8000   # demo
 Settled facts about the owner's car, measured on it and recorded in `psa/NOTES.md`, must be respected:
 defer stops an ongoing charge; `charging.nextDelayedTime` is the programmed time of day as an ISO-8601
 duration (`PT10M` = 00:10), not a countdown; the car reads the program hour in **Azores local time** (no UTC
-conversion); MQTT `charging_state.cable_detected` is unreliable (0 while plugged), so `plugged`/`charging`
-come from REST only, while MQTT `soc_batt`/`autonomy_zev` are fine to merge.
+conversion); MQTT `charging_state.cable_detected` is unreliable (0 while plugged) and MQTT `soc_batt` goes stale
+for hours while charging (fresh event date, old value), so SoC, range, `plugged` and `charging` come from REST
+only: MQTT events are logged (`obs mqtt`) and never change the snapshot.
 
 Dependencies: `pyproject.toml` lists them unpinned; `backend/requirements.lock` pins the versions the image
 installs (`pip install -c requirements.lock ./backend`). After changing dependencies, regenerate it from a
@@ -100,8 +101,8 @@ HTTP-library debug logs can print the login request URL.
 - `gateway.py`: `PsaGateway(account, vin)`, the facade the rest of the app uses to read one car's state and send
   commands; one per car, sharing the account (`fake_gateway.py` is the in-memory stand-in; `PSACC_FAKE=1` gives two
   fake cars `FAKEVIN1`/`FAKEVIN2`). `CarSnapshot.energy_at` is the electric
-  block timestamp (freshness of `charging`), `at` the status timestamp; `merge_mqtt_event` only merges
-  `soc_batt`/`autonomy_zev`. `setup_flow.py` is the login/SMS/PIN flow: each step runs while the account is stopped and saves the session file;
+  block timestamp (freshness of `charging`), `at` the status timestamp; snapshots are REST-only
+  (`subscribe` and the poller's push queue are unused leftovers). `setup_flow.py` is the login/SMS/PIN flow: each step runs while the account is stopped and saves the session file;
   `build_account` makes the started account for a stored session.
 - `tariff/`: `model.py` (seasons by month, Winter Nov-May / Summer Jun-Oct, day types, period slots, dated
   prices without IVA plus `vat_pct` (default 16 %) that `price_at` adds, validation), `presets.py` (built-in "EDA

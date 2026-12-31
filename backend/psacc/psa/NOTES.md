@@ -15,4 +15,4 @@
 
 4. **MQTT payload findings:**
    - `cable_detected` in MQTT `charging_state` returned `0` even while the car was plugged in (`plugged: true` in REST). The gateway decision to trust `plugged` and `charging` only from REST is confirmed.
-   - `soc_batt` and `autonomy_zev` in MQTT events are accurate and safe to merge into snapshots.
+   - `soc_batt` and `autonomy_zev` in MQTT events are **not** reliable (superseded 31/12/2026; the spike had called them accurate). During a home charge `soc_batt` moved in jumps about an hour apart (54, 67, 78, 89) and stayed at 78 from 03:46 to 05:41 while REST went 80 -> 89; every event carried a fresh `date` with the stale value. Merged into the snapshot it put the SoC back under the 80 % limit and the engine alternated defer/charge 20 times, ending at 89 %. MQTT events are logged (`obs mqtt`) and never change the snapshot: SoC, range, plugged and charging come from REST only.

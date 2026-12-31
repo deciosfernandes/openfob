@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TypeVar
 
-from psacc.gateway import CarSnapshot, merge_mqtt_event, snapshot_from_status
+from psacc.gateway import CarSnapshot, snapshot_from_status
 from psacc.i18n import t
 from psacc.psa import commands
 from psacc.psa.commands import Command
@@ -413,7 +413,7 @@ class Account:
         return self._lock_state.get(vin)
 
     def subscribe(self, vin: str, cb: Callable[[CarSnapshot], None]) -> None:
-        """``cb`` gets each MQTT-merged snapshot of the car, on the owner thread: it must not block."""
+        """Kept for the gateway interface; never called since MQTT events stopped changing the snapshot."""
         with self._subscribers_lock:
             self._subscribers = {**self._subscribers, vin: (*self._subscribers.get(vin, ()), cb)}
 
@@ -605,21 +605,14 @@ class Account:
                 logger.warning("unknown doors_locking_state %s", locking)
             else:
                 self._lock_state = {**self._lock_state, vin: (locked, _event_date(data.get("date"), now))}
-        last = self._latest.get(vin)
-        if last is None:
-            return  # nothing to merge into before the first REST read: the next poll catches up
+        # Logged only, never merged into the snapshot: on the owner's car (31/12/2026) soc_batt stayed at 78 for two
+        # hours of charging while REST went 80 -> 89, and every event put the SoC back under the battery limit.
+        # ponytail: subscribers are no longer called; drop subscribe() and the poller's push queue with plan 2.
         charging_state = _dict(data.get("charging_state"))
-        snap = merge_mqtt_event(last, {**data, "charging_state": charging_state})
-        if snap is None:
-            return
-        self._latest = {**self._latest, vin: snap}
-        self._observe("mqtt", vin, snap.soc, snap.at,
+        soc = charging_state.get("soc_batt")
+        soc = float(soc) if isinstance(soc, (int, float)) and not isinstance(soc, bool) else None
+        self._observe("mqtt", vin, soc, _event_date(data.get("date"), now),
                       " ".join(f"{k}={_scalar(charging_state.get(k))}" for k in OBS_MQTT_FIELDS))
-        for cb in self._subscribers.get(vin, ()):
-            try:
-                cb(snap)
-            except Exception:
-                logger.exception("snapshot subscriber failed")
 
     def _observe(self, source: str, vin: str, soc: float | None, at: datetime, fields: str) -> None:
         """One INFO line per change of any logged value (SoC, charging ``fields``, source timestamp) per source and

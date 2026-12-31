@@ -337,17 +337,17 @@ def test_remote_token_from_the_future_counts_as_old(make):
 
 # --- events -------------------------------------------------------------------------------------------------------
 
-def test_mqtt_event_merges_soc_and_notifies_subscriber(make):
+def test_mqtt_event_never_changes_the_snapshot(make):
+    """Owner's car, 31/12/2026: MQTT soc_batt stayed at 78 for two hours while REST went 80 -> 89 and the car
+    charged; each event put 78 back under the 80 % limit and the engine flapped between defer and charge."""
     env = make()
     got: list = []
     env.account.subscribe("VIN1", got.append)
-    env.account.subscribe("VIN0", lambda snap: got.append(("wrong car", snap)))
-    env.account.read("VIN1")
+    rest = env.account.read("VIN1")
     env.mqtt.fire_message(EVENTS, event(soc=48))
     settle(env.account)
-    assert [s.soc for s in got] == [48.0]
-    assert env.account.latest("VIN1").soc == 48.0
-    assert env.account.latest("VIN1").range_km == 134.0
+    assert got == []
+    assert env.account.latest("VIN1") == rest
 
 
 def test_event_before_first_rest_read_is_ignored(make):
@@ -419,22 +419,6 @@ def test_bad_messages_do_not_kill_the_owner(make, raw):
     env.mqtt.fire_message(RESPONSES, raw)
     env.mqtt.fire_message(EVENTS, raw)
     settle(env.account)
-    assert env.account.read("VIN1") is not None
-
-
-def test_raising_subscriber_does_not_kill_the_owner(make):
-    env = make()
-    got: list = []
-
-    def boom(_snap):
-        raise ValueError("boom")
-
-    env.account.subscribe("VIN1", boom)
-    env.account.subscribe("VIN1", got.append)
-    env.account.read("VIN1")
-    env.mqtt.fire_message(EVENTS, event(soc=48))
-    settle(env.account)
-    assert [s.soc for s in got] == [48.0]
     assert env.account.read("VIN1") is not None
 
 

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from psacc.gateway import HORN_COUNT, LIGHTS_DURATION_S, PsaGateway, merge_mqtt_event, snapshot_from_status
+from psacc.gateway import HORN_COUNT, LIGHTS_DURATION_S, PsaGateway, snapshot_from_status
 from psacc.psa import commands
 from psacc.psa.account import AccountBusy
 from psacc.psa.models import VehicleStatus
@@ -177,32 +177,6 @@ def test_fake_gateway_effect_and_failures():
     fake.emit(dataclasses.replace(fake.snap, soc=80.0))
     assert received[0].soc == 80.0 and fake.snapshot().soc == 80.0
     assert fake.psa_state() == "ok"
-
-
-def test_mqtt_event_merges_into_last_snapshot():
-    rest = snapshot_from_status("VIN", load("status_v4_17.json"))  # 61.5 %, plugged, InProgress at 10:15:30
-    assert merge_mqtt_event(rest, {"vin": "VIN", "date": "2024-08-01T10:00:00Z",
-                                   "charging_state": {"soc_batt": 70}}) is None  # older than REST
-    assert merge_mqtt_event(rest, {"vin": "VIN", "date": "2024-08-01T11:00:00Z",
-                                   "charging_state": {"rate": 0}}) is None  # nothing usable
-    merged = merge_mqtt_event(rest, {"vin": "VIN", "date": "2024-08-01T11:00:00Z",
-                                     "charging_state": {"soc_batt": 70, "autonomy_zev": 150}})
-    assert merged == dataclasses.replace(rest, at=datetime(2024, 8, 1, 11, tzinfo=timezone.utc), soc=70.0,
-                                         range_km=150)
-    assert merge_mqtt_event(merged, {"vin": "VIN", "date": "2024-08-01T11:05:00Z",
-                                     "charging_state": {"cable_detected": 0}}) is None  # not a plug indicator
-
-
-def test_real_mqtt_event_keeps_rest_plugged_and_charging():
-    """Owner run: the car WAS plugged in, yet MQTT said cable_detected=0 (rate=28, remaining_time=280)."""
-    rest = snapshot_from_status("VIN", load("status_v4_17.json"))  # REST: plugged, InProgress
-    event = json.loads((DATA / "mqtt_event_e208.json").read_text(encoding="utf-8"))
-    assert event["charging_state"]["cable_detected"] == 0
-    merged = merge_mqtt_event(rest, event)
-    assert (merged.soc, merged.range_km) == (48.0, 134)
-    assert (merged.plugged, merged.charging, merged.charge_status, merged.charge_rate_kmh) == (
-        rest.plugged, rest.charging, rest.charge_status, rest.charge_rate_kmh)
-    assert merged.energy_at == rest.energy_at
 
 
 def test_schedule_as_list_does_not_reject_status():

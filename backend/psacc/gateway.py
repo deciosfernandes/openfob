@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -17,14 +16,6 @@ logger = logging.getLogger(__name__)
 
 HORN_COUNT = 2
 LIGHTS_DURATION_S = 10
-
-
-def parse_event_date(value) -> datetime:
-    """UTC timestamp of an mqtt event ('2022-03-30T12:00:52Z'), now when missing or malformed."""
-    try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
-        return datetime.now(timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -126,31 +117,6 @@ def snapshot_from_status(vin: str, status: VehicleStatus) -> CarSnapshot:
         position_at=position_at,
         battery_health=electric.health_resistance() if electric else None,
     )
-
-
-def _number(value) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-
-def merge_mqtt_event(last: CarSnapshot, data: dict) -> CarSnapshot | None:
-    """Apply an MQTT vehicle event to the last REST snapshot; None when it is older or carries nothing usable.
-
-    Only ``soc_batt`` and ``autonomy_zev`` are taken. ``plugged``/``charging`` come from REST only: on a real
-    e-208 the event said ``cable_detected=0`` while the car was plugged in (rate 28, remaining_time 280), so neither
-    ``cable_detected`` nor the undocumented charging encoding is trusted.
-    """
-    at = parse_event_date(data.get("date"))
-    if at < last.at:
-        return None
-    charging_state = data.get("charging_state") or {}
-    changes: dict = {}
-    if (soc := _number(charging_state.get("soc_batt"))) is not None:
-        changes["soc"] = soc
-    if (autonomy := _number(charging_state.get("autonomy_zev"))) is not None:
-        changes["range_km"] = autonomy
-    if not changes:
-        return None
-    return dataclasses.replace(last, at=at, **changes)  # energy_at stays: MQTT does not refresh plugged/charging
 
 
 class PsaGateway:
