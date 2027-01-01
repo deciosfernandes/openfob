@@ -8,6 +8,8 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
 ### Added
 
 - Forgot the app password? Set a new one from the server with one command (see "Forgot the password" in the
@@ -83,7 +85,8 @@ First release under the name **OpenFob** (previously PSACC; internal names stay 
 - Key fob logo, favicon, phone home-screen icons and web manifest.
 - The browser tab shows the page name; on the dashboard, the car name and its charge.
 
-[Unreleased]: https://github.com/deciosfernandes/openfob/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/deciosfernandes/openfob/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/deciosfernandes/openfob/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/deciosfernandes/openfob/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/deciosfernandes/openfob/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/deciosfernandes/openfob/releases/tag/v1.0.0
