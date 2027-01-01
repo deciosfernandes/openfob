@@ -8,6 +8,13 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The image now runs on Python 3.15 (was 3.12) and its frontend is built with Node 26 (was 22). Nothing to do on
+  update.
+- paho-mqtt 1.6.1 → 2.2.0, checked against a real PSA account: MQTT connection, sending a command and receiving
+  the answer.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added

@@ -36,7 +36,7 @@ mutf8==1.1.0
 networkx==3.7
 opentelemetry-api==1.46.2
 packaging==26.4
-paho-mqtt==1.6.1
+paho-mqtt==2.2.0
 parso==0.8.8
 playwright==1.66.1
 pluggy==1.7.0
