@@ -1008,3 +1008,56 @@ def test_health_tells_which_build_is_running(client, monkeypatch):
     assert body["commit"] == "unknown"
     monkeypatch.setenv("PSACC_COMMIT", "abc1234")
     assert client.get("/api/health").json()["commit"] == "abc1234"
+
+
+def test_put_total_paid_sets_the_cost_of_the_charge(logged):
+    s = _other_session()
+    r = logged.put(f"/api/charges/{s.id}/price", json={"total_eur": 7.8})
+    assert r.status_code == 200
+    assert (r.json()["cost_eur"], r.json()["cost_override_eur"], r.json()["price_override_eur_kwh"]) == (7.8, 7.8, None)
+    assert logged.get("/api/charges").json()[0]["cost_eur"] == 7.8
+
+
+def test_total_paid_and_price_per_kwh_replace_each_other(logged):
+    s = _other_session()
+    url = f"/api/charges/{s.id}/price"
+    logged.put(url, json={"eur_kwh": 0.5})
+    r = logged.put(url, json={"total_eur": 7.8}).json()
+    assert (r["cost_eur"], r["price_override_eur_kwh"]) == (7.8, None)
+    r = logged.put(url, json={"eur_kwh": 0.5}).json()
+    assert r["cost_override_eur"] is None and r["cost_eur"] == pytest.approx(11.5)
+
+
+def test_clearing_the_price_clears_the_total_paid_too(logged):
+    s = _other_session()
+    url = f"/api/charges/{s.id}/price"
+    for clear in ({"total_eur": None}, {"eur_kwh": None}):
+        logged.put(url, json={"total_eur": 7.8})
+        r = logged.put(url, json=clear).json()
+        assert r["cost_override_eur"] is None and r["cost_eur"] == pytest.approx(6.9)  # back to the place price
+
+
+@pytest.mark.parametrize("body", [{}, {"total_eur": 7.8, "eur_kwh": 0.5}, {"total_eur": -1}, {"total_eur": 100_001}])
+def test_put_price_refuses_ambiguous_or_absurd_bodies(logged, body):
+    s = _other_session()
+    assert logged.put(f"/api/charges/{s.id}/price", json=body).status_code == 422
+    assert logged.get("/api/charges").json()[0]["cost_eur"] == pytest.approx(6.9)
+
+
+def test_recalculate_keeps_the_total_paid(logged):
+    s = _other_session()
+    logged.put(f"/api/charges/{s.id}/price", json={"total_eur": 7.8})
+    assert logged.post("/api/charges/recalculate", json={"since": "2020-01-01"}).status_code == 200
+    assert logged.get("/api/charges").json()[0]["cost_eur"] == 7.8
+
+
+def test_database_from_before_the_total_paid_gets_the_column(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    store.init_db(url)
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE chargesessionrow DROP COLUMN cost_override_eur"))
+    store.init_db(url)
+    assert "cost_override_eur" in {c["name"] for c in inspect(engine).get_columns("chargesessionrow")}

@@ -879,6 +879,19 @@ def test_engine_records_charge_session_with_location():
     assert CAR.charge_sessions(10)[0].soc_end == 52.0
 
 
+def test_engine_keeps_the_total_paid_set_while_the_charge_is_running():
+    first = snap(plugged=True, charging=True, charge_status="InProgress", soc=50.0, energy_at=thu(19))
+    engine, *_ = make(first)
+    engine.on_status(first)
+    sid = CAR.charge_sessions(10)[0].id
+    CAR.set_session_price(sid, total_eur=7.8)
+    engine.on_status(dataclasses.replace(first, energy_at=thu(19, 10), soc=52.0))
+    for mins in (20, 30):
+        engine.on_status(dataclasses.replace(first, energy_at=thu(19, mins), soc=55.0, charging=False))
+    done = CAR.get_charge_session(sid)
+    assert (done.cost_override_eur, done.cost_eur) == (7.8, 7.8)
+
+
 def test_engine_charge_cost_covers_whole_session_and_keeps_price_override():
     from psacc.history.charges import session_kwh
 

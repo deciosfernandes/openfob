@@ -203,7 +203,9 @@ changes what the image runs still needs a CHANGELOG line and a release).
   and the "other" place price in force then, stored on the row); reads never recompute, only a price override edit
   does; changing the capacity later does not rewrite history (like trips), except the explicit
   `POST /api/charges/recalculate {since}` (Cargas button), which re-runs `refresh_session_cost` on ended sessions since
-  that Azores day (overrides kept). IVA applies to tariff prices only, not to "other" place prices or overrides.
+  that Azores day (overrides kept). A session's override is either EUR/kWh (`price_override_eur_kwh`) or the total paid
+  (`cost_override_eur`, which is the cost whatever the kWh and place): `PUT /api/charges/{id}/price` takes exactly one of
+  `{eur_kwh}` / `{total_eur}`, one replaces the other, null clears both. IVA applies to tariff prices only, not to "other" place prices or overrides.
 - `poller.py`: background thread, one per car, doing no PSA I/O itself: it decides when to read or wake the car and
   asks the account through the gateway (tokens and health alerts belong to the account). It reads state (REST + MQTT
   pushes, MQTT handled off the paho thread) and feeds the engine at planned events. It wakes the car only when plugged

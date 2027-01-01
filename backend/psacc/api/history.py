@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import i18n
 from ..store import CarStore
@@ -14,7 +14,16 @@ _CAR = Depends(require_car)  # every history endpoint is about the selected car
 
 
 class Price(BaseModel):
-    eur_kwh: float | None = Field(ge=0, le=10)  # null clears the override
+    """Exactly one of the two: a price per kWh, or the total paid for the charge. null clears both."""
+
+    eur_kwh: float | None = Field(None, ge=0, le=10)
+    total_eur: float | None = Field(None, ge=0, le=100_000)
+
+    @model_validator(mode="after")
+    def _one_of(self) -> "Price":
+        if len(self.model_fields_set) != 1:
+            raise ValueError("eur_kwh or total_eur")
+        return self
 
 
 def _month(dt: datetime) -> str:
@@ -96,7 +105,7 @@ def charge_samples(session_id: int, cars: CarStore = _CAR) -> list:
 
 @router.put("/charges/{session_id}/price")
 def set_price(session_id: int, body: Price, cars: CarStore = _CAR) -> dict:
-    c = cars.set_session_price(session_id, body.eur_kwh)
+    c = cars.set_session_price(session_id, body.eur_kwh, body.total_eur)
     if c is None:
         raise HTTPException(status_code=404, detail=i18n.t("history.charge_not_found"))
     return to_json(c)

@@ -152,6 +152,7 @@ class ChargeSessionRow(SQLModel, table=True):
     kwh: float | None = None
     cost_eur: float | None = None
     price_override_eur_kwh: float | None = None
+    cost_override_eur: float | None = None
     place_price_eur_kwh: float | None = None
     partial: bool = False
     vin: str | None = None
@@ -205,6 +206,7 @@ def init_db(url: str | None = None) -> None:
     SQLModel.metadata.create_all(_engine)
     _add_activity_source(_engine)
     _add_session_place_price(_engine)
+    _add_session_cost_override(_engine)
     _add_vin_columns(_engine)
     _add_health_vin(_engine)
     _restrict_db_file(url)
@@ -257,6 +259,14 @@ def _add_activity_source(engine) -> None:
         return
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE activityrow ADD COLUMN source VARCHAR NOT NULL DEFAULT 'automation'"))
+
+
+def _add_session_cost_override(engine) -> None:
+    """Databases created before a charge could carry the total paid get the column (existing rows: none)."""
+    if "cost_override_eur" in {c["name"] for c in inspect(engine).get_columns("chargesessionrow")}:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE chargesessionrow ADD COLUMN cost_override_eur FLOAT"))
 
 
 def _add_session_place_price(engine) -> None:
@@ -635,13 +645,17 @@ def refresh_session_cost(vin: str, c: ChargeSession) -> ChargeSession:
     return _priced(c, capacity)
 
 
-def set_session_price(vin: str, session_id: int, eur_kwh: float | None) -> ChargeSession | None:
-    """Set (or clear, with None) the session's EUR/kWh override and recompute its cost (None: not this car's)."""
+def set_session_price(
+    vin: str, session_id: int, eur_kwh: float | None = None, total_eur: float | None = None
+) -> ChargeSession | None:
+    """Set the session's override, EUR/kWh or the total paid (one replaces the other; both None clears), and recompute
+    its cost (None: not this car's)."""
     with _session() as s:
         row = s.get(ChargeSessionRow, session_id)
         if row is None or row.vin != vin:
             return None
         row.price_override_eur_kwh = eur_kwh
+        row.cost_override_eur = total_eur
         s.add(row)
         s.commit()
         s.refresh(row)
@@ -788,8 +802,10 @@ class CarStore:
     def refresh_session_cost(self, c: ChargeSession) -> ChargeSession:
         return refresh_session_cost(self.vin, c)
 
-    def set_session_price(self, session_id: int, eur_kwh: float | None) -> ChargeSession | None:
-        return set_session_price(self.vin, session_id, eur_kwh)
+    def set_session_price(
+        self, session_id: int, eur_kwh: float | None = None, total_eur: float | None = None
+    ) -> ChargeSession | None:
+        return set_session_price(self.vin, session_id, eur_kwh, total_eur)
 
     def save_trip(self, t: Trip) -> Trip:
         return save_trip(self.vin, t)

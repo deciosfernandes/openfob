@@ -28,7 +28,7 @@ import { ChargeCurve } from '../components/ChargeCurve'
 import { MonthNav } from '../components/MonthNav'
 import { Pager } from '../components/Pager'
 import { PlaceBadge } from '../components/PlaceBadge'
-import { CardGrid, Hint, PageHeader, StatCard } from '../components/ui'
+import { CardGrid, Hint, PageHeader, Segmented, StatCard } from '../components/ui'
 import { currencySymbol, fmtDate, fmtHour, fmtMoney, fmtNum, fmtPct } from '../format'
 import { useT, type TFunction } from '../i18n'
 import { PAGE_SIZE, pageQuery } from '../lib/paging'
@@ -38,8 +38,10 @@ function PriceEditor({ id, onDone }: { id: number; onDone: () => void }) {
   const t = useT()
   const qc = useQueryClient()
   const [value, setValue] = useState('')
+  // a one-off public charger bills an amount; a price per kWh is the less common thing to know
+  const [mode, setMode] = useState<'total' | 'kwh'>('total')
   const save = useMutation({
-    mutationFn: (eur: number) => apiSend('PUT', `/api/charges/${id}/price`, { eur_kwh: eur }),
+    mutationFn: (eur: number) => apiSend('PUT', `/api/charges/${id}/price`, mode === 'total' ? { total_eur: eur } : { eur_kwh: eur }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['charges'] })
       void qc.invalidateQueries({ queryKey: ['charges-summary'] })
@@ -58,13 +60,22 @@ function PriceEditor({ id, onDone }: { id: number; onDone: () => void }) {
       }}
       sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75 }}
     >
+      <Segmented
+        label={t('charges.priceMode')}
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: 'total', label: t('charges.modeTotal') },
+          { value: 'kwh', label: t('charges.modePerKwh') },
+        ]}
+      />
       <TextField
         size="small"
-        placeholder={`${currencySymbol()}/kWh`}
+        placeholder={mode === 'total' ? currencySymbol() : `${currencySymbol()}/kWh`}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         autoFocus
-        slotProps={{ htmlInput: { 'aria-label': t('charges.priceAria', { symbol: currencySymbol() }), inputMode: 'decimal' } }}
+        slotProps={{ htmlInput: { 'aria-label': t(mode === 'total' ? 'charges.totalAria' : 'charges.priceAria', { symbol: currencySymbol() }), inputMode: 'decimal' } }}
         sx={{ width: 96 }}
       />
       <Button size="small" variant="contained" type="submit" loading={save.isPending}>
@@ -107,7 +118,7 @@ function Cost({ c, editing, onEdit, onDone }: { c: ChargeSession; editing: boole
         {c.partial ? '≈ ' : ''}
         {fmtMoney(c.cost_eur)}
       </span>
-      {c.place_kind === 'other' && edit(t('charges.changePrice'), { ml: 1, fontSize: 12, color: 'text.secondary' })}
+      {(c.place_kind === 'other' || c.cost_override_eur != null || c.price_override_eur_kwh != null) && edit(t('charges.changePrice'), { ml: 1, fontSize: 12, color: 'text.secondary' })}
     </Box>
   )
 }

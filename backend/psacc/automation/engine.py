@@ -328,6 +328,7 @@ class Engine:
         if ev.kind != "start" and s.id is not None:
             stored = self.cars.get_charge_session(s.id)  # the user may have set a price since the session opened
             s.price_override_eur_kwh = stored.price_override_eur_kwh if stored else None
+            s.cost_override_eur = stored.cost_override_eur if stored else None
             s.place_price_eur_kwh = stored.place_price_eur_kwh if stored else None  # survives a deleted place
             priced = self.cars.refresh_session_cost(s)
             self.cars.save_charge_session(priced)
