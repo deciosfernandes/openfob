@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from . import settings, store
 from .auth import MAX_PASSWORD_LEN, MIN_PASSWORD_LEN, hash_password
-from .i18n import t
+from .i18n import LANGUAGES, t, use_language
 
 
 def _refuse(message: str, code: int = 1) -> int:
@@ -19,14 +19,23 @@ def _refuse(message: str, code: int = 1) -> int:
     return code
 
 
+def _every_language(key: str, **params: object) -> str:
+    """Before the database is open the stored language is unknown: say it in each one."""
+    lines = []
+    for language in LANGUAGES:
+        with use_language(language):
+            lines.append(t(key, **params))
+    return "\n".join(lines)
+
+
 def main(ask: Callable[[str], str] = getpass.getpass) -> int:
     """0: password changed; 1: refused, nothing changed; 2: run as root."""
     # root would leave files in the data dir that the app (user psacc) can no longer write
     if getattr(os, "geteuid", lambda: 1)() == 0:
-        return _refuse(t("reset.as_root"), 2)
+        return _refuse(_every_language("reset.as_root"), 2)
     db = settings.DATA_DIR / "psacc.db"
     if not db.is_file():  # wrong container or data dir: init_db would create an empty database there
-        return _refuse(t("reset.no_database", path=db))
+        return _refuse(_every_language("reset.no_database", path=db))
     store.init_db()
     try:
         new = ask(t("reset.prompt_new"))
@@ -43,7 +52,7 @@ def main(ask: Callable[[str], str] = getpass.getpass) -> int:
     cfg.password_hash = hash_password(new)
     cfg.session_epoch += 1  # signs out every browser
     store.save_config(cfg)
-    store.log_activity("action", t("activity.password_reset"), source="control")
+    store.log_activity("action", t("activity.password_reset"))
     print(t("reset.done"))
     return 0
 

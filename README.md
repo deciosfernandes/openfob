@@ -135,7 +135,8 @@ docker compose exec -u psacc psacc python -m psacc.reset_password
 
 (without Compose: `docker exec -it -u psacc <container> python -m psacc.reset_password`). It asks for the new
 password twice and needs no restart. Nothing else changes (PSA account, history and settings are kept) and every
-browser is signed out.
+browser is signed out. If you had just failed several logins, signing in answers "too many failed attempts" for up
+to 5 minutes, even with the new password: wait and try again.
 
 ### Data and backups
 

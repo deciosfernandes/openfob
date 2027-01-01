@@ -133,3 +133,29 @@ def test_importing_the_store_first_logs_no_locale_warning():
     done = subprocess.run([sys.executable, "-c", "import psacc.store"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0
     assert "could not read the locale" not in done.stdout + done.stderr
+
+
+def test_done_message_warns_about_the_login_lockout(logged, capsys):
+    """Whoever forgot the password has usually just failed five logins: the server locks logins for a while."""
+    assert reset_password.main(answers(NEW, NEW)) == 0
+    assert "5 min" in capsys.readouterr().out
+
+
+def test_messages_before_the_database_is_open_come_in_both_languages(capsys):
+    """No database read yet, so the stored language is unknown: an English install must not get Portuguese only."""
+    assert reset_password.main(answers()) == 1
+    err = capsys.readouterr().err
+    assert "Base de dados não encontrada" in err and "No database found" in err
+
+
+def test_refusing_root_says_so_in_both_languages(monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    assert reset_password.main(answers()) == 2
+    err = capsys.readouterr().err
+    assert "Não execute este comando como root" in err and "Do not run this command as root" in err
+
+
+def test_activity_line_is_not_a_car_command(logged):
+    """source "control" would list it among the commands of every car on the Controlo page."""
+    assert reset_password.main(answers(NEW, NEW)) == 0
+    assert store.recent_activity(1)[0].source == "automation"

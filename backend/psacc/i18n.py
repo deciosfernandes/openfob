@@ -265,8 +265,10 @@ CATALOGUE: dict[str, dict[str, str]] = {
         "docker compose exec -u psacc psacc python -m psacc.reset_password",
     },
     "reset.done": {
-        "pt": "Palavra-passe alterada. Todas as sessões foram terminadas.",
-        "en": "Password changed. Every session was signed out.",
+        "pt": "Palavra-passe alterada. Todas as sessões foram terminadas. Se o início de sessão responder "
+        "«demasiadas tentativas», aguarde 5 minutos.",
+        "en": "Password changed. Every session was signed out. If signing in answers "
+        '"too many failed attempts", wait 5 minutes.',
     },
     "activity.password_reset": {
         "pt": "Palavra-passe reposta pela linha de comandos",
