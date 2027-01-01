@@ -28,6 +28,10 @@ RUN useradd --system --create-home --uid 10001 psacc && mkdir -p /data && chown 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+# Which commit the image was built from, shown by GET /api/health (last, so it does not invalidate the layers above).
+ARG GIT_COMMIT=unknown
+ENV PSACC_COMMIT=$GIT_COMMIT
+
 VOLUME /data
 EXPOSE 5000
 
