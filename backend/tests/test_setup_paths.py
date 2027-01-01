@@ -106,3 +106,12 @@ def test_user_info_failure_logs_status_and_type_only(monkeypatch, caplog):
     assert "500" in caplog.text and "ValueError" in caplog.text
     for leak in ("SECRET-BODY", "john@example.com", "tok-SECRET"):
         assert leak not in caplog.text and leak not in str(err.value)
+
+
+@pytest.mark.parametrize("name", ["../x.apk", "/etc/x.apk", "a/b.apk", "..", ""])
+def test_download_refuses_a_path_as_file_name(tmp_path, name):
+    from psacc.psa.setup.github import urlretrieve_from_github
+
+    with pytest.raises(ValueError):
+        urlretrieve_from_github("u", "r", "", name, dest_dir=tmp_path)
+    assert list(tmp_path.iterdir()) == []

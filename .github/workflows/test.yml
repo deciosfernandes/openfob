@@ -1,9 +1,11 @@
 name: test
 on:
   push:
-    branches: [ master, develop, feat/rewrite ]
+    branches: [ main ]
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   backend:
     runs-on: ubuntu-22.04

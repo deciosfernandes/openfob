@@ -39,6 +39,8 @@ def github_file_need_to_be_downloaded(user, repo, directory, filename, local_pat
 
 def urlretrieve_from_github(user, repo, directory, filename, dest_dir: Path, branch="main") -> Path:
     """Download `filename`.bz2 from the repo into dest_dir (if changed) and decompress it; return the local path."""
+    if Path(filename).name != filename or filename in ("", ".", ".."):
+        raise ValueError("filename must be a plain file name")  # never a path: it is joined to dest_dir
     archive_name = filename + ".bz2"
     archive_path, local_path = dest_dir / archive_name, dest_dir / filename
     stale = github_file_need_to_be_downloaded(user, repo, directory, archive_name, archive_path)
