@@ -16,9 +16,8 @@ small, focused changes get merged soonest. By taking part you agree to the [Code
 - **Improve the translations** (Portuguese and English) or the documentation.
 - **Fix something**: issues labelled `good first issue` or `help wanted` are a good start.
 
-Questions about your own installation go to
-[Discussions](https://github.com/deciosfernandes/openfob/discussions), not to issues. Security problems are reported
-privately: see [SECURITY.md](SECURITY.md).
+For a question about your own installation, open a blank issue (it gets the `question` label). Security problems are
+reported privately: see [SECURITY.md](SECURITY.md).
 
 ## Before you start
 
@@ -44,7 +43,7 @@ Backend, from `backend/` (on Linux and macOS use `.venv/bin/` instead of `.venv/
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -e '.[dev]'
-.venv/Scripts/python -m pytest -q
+.venv/Scripts/python -m pytest -q --cov                               # what CI runs: fails under 85 % coverage
 .venv/Scripts/python -m pytest tests/test_decide.py::test_name -q     # one test
 .venv/Scripts/python -m ruff check psacc tests
 PSACC_FAKE=1 .venv/Scripts/python -m uvicorn psacc.main:app --port 8000   # demo mode
@@ -59,6 +58,7 @@ Frontend, from `frontend/`:
 npm ci
 npm run dev         # http://localhost:5173, /api proxied to http://127.0.0.1:8000
 npm test            # vitest
+npm run coverage    # what CI runs: the same tests plus the coverage thresholds
 npm run lint        # oxlint
 npm run build       # tsc -b && vite build
 ```
@@ -162,7 +162,7 @@ Fork, branch from `main`, and open the pull request against `main`. The template
 
 - what changes and why, and the issue it closes;
 - how it was tested (tests, demo mode, or a real car: brand, model and year, never the VIN);
-- tests added; backend `pytest` and `ruff` passing; frontend `npm test`, `npm run lint` and `npm run build` passing
+- tests added; backend `pytest --cov` and `ruff` passing; frontend `npm run coverage`, `npm run lint` and `npm run build` passing
   (the `test` workflow runs the same commands);
 - Portuguese and English texts; a `CHANGELOG.md` line if the change is user-visible;
 - no secrets, VIN, position or account details in code, test data, logs or screenshots;

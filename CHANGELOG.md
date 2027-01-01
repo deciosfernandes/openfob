@@ -13,7 +13,7 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 - Forgot the app password? Set a new one from the server with one command (see "Forgot the password" in the
   README). Every browser is signed out.
 - Charges: "set price" now takes the total you paid (the default, for a one-off public charger) or a price per
-  kWh. A price entered by hand can be changed later whatever the place, and "Recalculate costs" keeps it.
+  kWh. A price entered by hand can be changed or removed later whatever the place, and "Recalculate costs" keeps it.
 - Guided first-run setup: after you set the app password, a wizard walks you through region (date format, units,
   currency), the PSA account and creating Home from the car's position, and ends with what is left to check. The
   account and Home steps can be skipped; while the PSA account is not set up, a banner reopens the wizard.

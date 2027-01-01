@@ -150,8 +150,9 @@ def consumption(start: date | None = None, end: date | None = None, cars: CarSto
     known = [t for t in trips if t.kwh is not None]
     km_all = sum(t.km for t in trips)
     km, kwh = sum(t.km for t in known), sum(t.kwh for t in known)
-    charges = [c for c in cars.charge_sessions_between(lo, hi) if c.kwh is not None]
-    cost = sum(c.cost_eur or 0.0 for c in charges)
+    sessions = cars.charge_sessions_between(lo, hi)
+    charges = [c for c in sessions if c.kwh is not None]
+    cost = sum(c.cost_eur or 0.0 for c in sessions)  # a total paid counts even before the energy is known
 
     daily = (end - start).days < 62
     key = (lambda d: d.isoformat()) if daily else (lambda d: d.strftime("%Y-%m"))
@@ -168,9 +169,9 @@ def consumption(start: date | None = None, end: date | None = None, cars: CarSto
             acc[2] += t.kwh
     # Charging per bucket, by the Azores day the session started: kWh per place kind and cost.
     charged: dict[str, dict[str, float]] = {k: {"home": 0.0, "work": 0.0, "other": 0.0, "cost": 0.0} for k in buckets}
-    for c in charges:
+    for c in sessions:
         acc = charged[key(c.started_at.replace(tzinfo=c.started_at.tzinfo or UTC).astimezone(TZ).date())]
-        if c.place_kind in ("home", "work", "other"):
+        if c.kwh is not None and c.place_kind in ("home", "work", "other"):
             acc[c.place_kind] += c.kwh
         acc["cost"] += c.cost_eur or 0.0
     return {

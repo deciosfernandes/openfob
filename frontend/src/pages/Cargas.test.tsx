@@ -74,6 +74,26 @@ describe('Cargas', () => {
     expect(await screen.findAllByText('alterar preço')).toHaveLength(2) // not the one priced by the app
   })
 
+  it('opens the editor on what was entered before and can remove it', async () => {
+    const byHand = { ...base, id: 4, started_at: now, place_kind: 'unknown', place_name: null, kwh: 10, cost_eur: 7.8 }
+    const f = setup([{ ...byHand, price_override_eur_kwh: 0.78 }])
+    fireEvent.click(await screen.findByText('alterar preço'))
+    expect((screen.getByLabelText('Preço (€/kWh)') as HTMLInputElement).value).toBe('0,78')
+    fireEvent.click(screen.getByText('Remover preço'))
+    await waitFor(() => {
+      const put = f.mock.calls.find((c) => c[1]?.method === 'PUT')
+      expect(JSON.parse(put?.[1]?.body as string)).toEqual({ total_eur: null })
+    })
+  })
+
+  it('offers no removal for a charge without a price entered by hand', async () => {
+    setup()
+    await screen.findByText('Lagoa')
+    fireEvent.click(screen.getByText('definir preço'))
+    expect(screen.getByLabelText('Total pago (€)')).toBeTruthy()
+    expect(screen.queryByText('Remover preço')).toBeNull()
+  })
+
   it('saves the total paid for a charge by default', async () => {
     const f = setup()
     await screen.findByText('Lagoa')

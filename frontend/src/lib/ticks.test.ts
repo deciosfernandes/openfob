@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { hourTicks, timeTicks } from './ticks'
 
-const at = (day: number, h: number, m = 0, s = 0) => new Date(2027, 0, day, h, m, s).getTime()
-const hours = (ticks: number[]) => ticks.map((ms) => new Date(ms).getHours())
-const clock = (ticks: number[]) => ticks.map((ms) => `${new Date(ms).getHours()}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`)
-const days = (ticks: number[]) => ticks.map((ms) => new Date(ms).getDate())
+// Azores clock times (January: UTC-1), whatever the zone of the machine running the tests: the chart labels are
+// formatted in Azores time, so that is where the ticks must be round.
+const AZORES_WINTER_H = -1
+const at = (day: number, h: number, m = 0, s = 0) => Date.UTC(2027, 0, day, h - AZORES_WINTER_H, m, s)
+const azores = (ms: number) => new Date(ms + AZORES_WINTER_H * 3_600_000)
+const hours = (ticks: number[]) => ticks.map((ms) => azores(ms).getUTCHours())
+const clock = (ticks: number[]) => ticks.map((ms) => `${azores(ms).getUTCHours()}:${String(azores(ms).getUTCMinutes()).padStart(2, '0')}`)
+const days = (ticks: number[]) => ticks.map((ms) => azores(ms).getUTCDate())
 
 describe('hourTicks', () => {
   it('puts a few ticks on whole hours over a day, not one per sample', () => {
     const ticks = hourTicks(at(1, 16, 31), at(2, 9, 11))
     expect(hours(ticks)).toEqual([18, 21, 0, 3, 6, 9])
-    expect(ticks.every((ms) => new Date(ms).getMinutes() === 0)).toBe(true)
+    expect(ticks.every((ms) => azores(ms).getUTCMinutes() === 0)).toBe(true)
   })
 
   it('uses every hour for a short span', () => {
@@ -70,5 +74,12 @@ describe('timeTicks', () => {
     expect(days(timeTicks(at(1, 10), at(30, 10)))).toEqual([2, 7, 12, 17, 22, 27]) // 29 days: every 5th midnight
     expect(hours(timeTicks(at(1, 10), at(30, 10)))).toEqual([0, 0, 0, 0, 0, 0])
     expect(days(timeTicks(at(1, 0), at(7, 0)))).toEqual([1, 3, 5, 7]) // 7 midnights are over the limit of 6
+  })
+
+  it('answers at once and within the limit for a span of years or a reversed one', () => {
+    expect(timeTicks(at(1, 0), at(1, 0) + 5 * 365 * 86_400_000).length).toBeLessThanOrEqual(6)
+    expect(timeTicks(at(2, 0), at(1, 0))).toEqual([])
+    expect(timeTicks(at(1, 9), at(1, 9))).toEqual([at(1, 9)]) // a single sample on a round time keeps its label
+    expect(timeTicks(Number.NaN, at(1, 0))).toEqual([])
   })
 })
