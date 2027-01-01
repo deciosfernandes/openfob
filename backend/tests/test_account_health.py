@@ -347,10 +347,10 @@ def test_new_texts_exist_in_pt_and_en():
         assert set(i18n.CATALOGUE[key]) == {"pt", "en"}
     assert ("no_data", "failures", True) in [(n.key, n.group_key, n.default) for n in NOTIFICATION_TYPES]
     with i18n.use_language("pt"):
-        assert t("alert.psa_otp") == "🔑 PSACC: a PSA pede nova validação. Refaça só o SMS e o PIN em Definições."
-        assert t("alert.psa_restored") == "✅ PSACC: ligação à PSA reposta."
-        assert t("alert.no_data", hours=7) == "⚠️ PSACC: sem dados da PSA há 7 h."
+        assert t("alert.psa_otp") == "🔑 OpenFob: a PSA pede nova validação. Refaça só o SMS e o PIN em Definições."
+        assert t("alert.psa_restored") == "✅ OpenFob: ligação à PSA reposta."
+        assert t("alert.no_data", hours=7) == "⚠️ OpenFob: sem dados da PSA há 7 h."
     with i18n.use_language("en"):
-        assert t("alert.psa_otp") == "🔑 PSACC: PSA needs a new validation. Redo only the SMS and PIN in Settings."
-        assert t("alert.psa_restored") == "✅ PSACC: PSA connection restored."
-        assert t("alert.no_data", hours=7) == "⚠️ PSACC: no data from PSA for 7 h."
+        assert t("alert.psa_otp") == "🔑 OpenFob: PSA needs a new validation. Redo only the SMS and PIN in Settings."
+        assert t("alert.psa_restored") == "✅ OpenFob: PSA connection restored."
+        assert t("alert.no_data", hours=7) == "⚠️ OpenFob: no data from PSA for 7 h."

@@ -7,11 +7,33 @@ import Stack from '@mui/material/Stack'
 import ToggleButton from '@mui/material/ToggleButton'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import Typography from '@mui/material/Typography'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useT } from '../i18n'
 
-/** Page title row: title (+ subtitle) left, actions right; wraps on phones. */
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+const APP_NAME = 'OpenFob'
+
+/** App logo and name, for the sidebar and the login card. */
+export function Brand({ size = 28 }: { size?: number }) {
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+      <Box component="img" src="/favicon.svg" alt="" sx={{ width: size, height: size, display: 'block' }} />
+      <Typography component="span" sx={{ fontSize: size * 0.64, fontWeight: 650, letterSpacing: '-0.02em' }}>
+        {APP_NAME}
+      </Typography>
+    </Stack>
+  )
+}
+
+/** Page title row: title (+ subtitle) left, actions right; wraps on phones. Also names the browser tab
+ * (`tabTitle` replaces the page title there); pages without it (login) keep the bare app name. */
+export function PageHeader({ title, tabTitle, subtitle, actions }: { title: string; tabTitle?: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  const tab = tabTitle ?? title
+  useEffect(() => {
+    document.title = `${tab} · ${APP_NAME}`
+    return () => {
+      document.title = APP_NAME
+    }
+  }, [tab])
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 2.5, alignItems: { xs: 'stretch', sm: 'center' }, justifyContent: 'space-between' }}>
       <Box sx={{ minWidth: 0 }}>

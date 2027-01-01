@@ -141,6 +141,7 @@ export default function Painel() {
     <Box component="section">
       <PageHeader
         title={t('nav.painel')}
+        tabTitle={[status.car_name ?? t('car.myCar'), car?.soc != null && `${Math.round(car.soc)}%`].filter(Boolean).join(' ')}
         subtitle={subtitle}
         actions={
           <>

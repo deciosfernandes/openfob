@@ -14,7 +14,7 @@ from tests.fakes import FakeGateway, default_snapshot
 CAR = store.for_car("FAKEVIN")  # the fake gateway's car
 
 ALERT_DEFER = (
-    "⚠️ PSACC: não consegui ativar a carga diferida (Fora do vazio (ponta)). "
+    "⚠️ OpenFob: não consegui ativar a carga diferida (Fora do vazio (ponta)). "
     "O carro pode estar a carregar fora do vazio."
 )
 
@@ -524,7 +524,7 @@ def test_charge_failure_alert_text():
     engine.tick()
     for _ in range(3):
         engine.verify_now()
-    assert notifier.alerts == ["⚠️ PSACC: não consegui iniciar a carga no vazio (Período de vazio)."]
+    assert notifier.alerts == ["⚠️ OpenFob: não consegui iniciar a carga no vazio (Período de vazio)."]
 
 
 def test_replug_forces_defer_even_after_verified_defer():
@@ -686,7 +686,7 @@ def test_work_charge_failure_alert_text():
     for _ in range(3):
         engine.verify_now()
     assert len(charge_calls(gw)) == 3
-    assert notifier.alerts == ["⚠️ PSACC: não consegui iniciar a carga no Trabalho."]
+    assert notifier.alerts == ["⚠️ OpenFob: não consegui iniciar a carga no Trabalho."]
     assert messages("error") == ["Não consegui iniciar a carga no Trabalho após 3 tentativas (Carga no Trabalho)"]
 
 
@@ -738,7 +738,7 @@ def test_limit_defer_at_work_not_cancelled_by_not_home_guard_and_alerts_on_failu
     for _ in range(3):
         engine.verify_now()
     assert len([c for c in charge_calls(gw) if c[1] == "defer"]) == 3
-    assert notifier.alerts == ["⚠️ PSACC: não consegui parar a carga no limite de 80 %."]
+    assert notifier.alerts == ["⚠️ OpenFob: não consegui parar a carga no limite de 80 %."]
     err = "Não consegui parar a carga no limite de 80 % após 3 tentativas (Limite de 80 % atingido)"
     assert messages("error") == [err]
 

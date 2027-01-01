@@ -19,6 +19,7 @@ import Tooltip from '@mui/material/Tooltip'
 import { useControl } from '../components/useControl'
 import { fmtDistance, fmtPct } from '../format'
 import { useT, type MessageKey, type TFunction } from '../i18n'
+import { Brand } from '../components/ui'
 import DashboardOutlined from '@mui/icons-material/DashboardOutlined'
 import EvStationOutlined from '@mui/icons-material/EvStationOutlined'
 import Logout from '@mui/icons-material/Logout'
@@ -233,6 +234,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT()
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: 1.5 }}>
+      <Box sx={{ px: 0.5, pt: 0.5, pb: 1.5 }}>
+        <Brand />
+      </Box>
       <CarCard />
       <List component="nav" aria-label={t('nav.main')} dense disablePadding>
         {NAV.map(({ to, label, icon }) => (

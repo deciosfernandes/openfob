@@ -100,7 +100,7 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
             stop_car(app)
             notifier.stop()
 
-    app = FastAPI(title="PSACC", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="OpenFob", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.discord = discord
     app.state.login_limiter = LoginRateLimiter()
     app.add_middleware(

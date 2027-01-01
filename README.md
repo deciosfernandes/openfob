@@ -1,4 +1,10 @@
-# PSA Electric Car Monitor & Controller
+<p align="center">
+  <img src="frontend/public/favicon.svg" alt="OpenFob logo" width="96" height="96">
+</p>
+
+<h1 align="center">OpenFob</h1>
+
+<p align="center">Self-hosted key fob for your PSA/Stellantis electric car: monitor, control and charge off-peak.</p>
 
 Personal web app to monitor and control PSA/Stellantis electric cars (tested with a Peugeot e-208) and
 **charge automatically only during off-peak ("vazio") hours** of the EDA — Electricidade dos Açores tariff

@@ -282,7 +282,7 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "settings.webhook_not_set": {"pt": "Webhook do Discord não definido", "en": "Discord webhook not set"},
     "settings.test_sent": {"pt": "Mensagem de teste enviada", "en": "Test message sent"},
     "settings.test_failed": {"pt": "Falha ao enviar a mensagem de teste", "en": "Could not send the test message"},
-    "notify.test": {"pt": "✅ PSACC ligado ao Discord", "en": "✅ PSACC connected to Discord"},
+    "notify.test": {"pt": "✅ OpenFob ligado ao Discord", "en": "✅ OpenFob connected to Discord"},
     # history
     "history.future_date": {"pt": "A data não pode ser no futuro", "en": "The date cannot be in the future"},
     "history.charge_not_found": {"pt": "Carga não encontrada", "en": "Charge not found"},
@@ -401,38 +401,38 @@ CATALOGUE: dict[str, dict[str, str]] = {
         "en": "Could not {what} after {n} attempts ({reason})",
     },
     "engine.alert_limit": {
-        "pt": "⚠️ PSACC: não consegui parar a carga no limite de {pct}.",
-        "en": "⚠️ PSACC: could not stop charging at the {pct} limit.",
+        "pt": "⚠️ OpenFob: não consegui parar a carga no limite de {pct}.",
+        "en": "⚠️ OpenFob: could not stop charging at the {pct} limit.",
     },
     "engine.alert_work": {
-        "pt": "⚠️ PSACC: não consegui iniciar a carga no Trabalho.",
-        "en": "⚠️ PSACC: could not start charging at Work.",
+        "pt": "⚠️ OpenFob: não consegui iniciar a carga no Trabalho.",
+        "en": "⚠️ OpenFob: could not start charging at Work.",
     },
     "engine.alert_charge": {
-        "pt": "⚠️ PSACC: não consegui iniciar a carga no vazio ({reason}).",
-        "en": "⚠️ PSACC: could not start charging in the off-peak period ({reason}).",
+        "pt": "⚠️ OpenFob: não consegui iniciar a carga no vazio ({reason}).",
+        "en": "⚠️ OpenFob: could not start charging in the off-peak period ({reason}).",
     },
     "engine.alert_deferred": {
-        "pt": "⚠️ PSACC: não consegui {what} ({reason}). O carro pode estar a carregar fora do vazio.",
-        "en": "⚠️ PSACC: could not {what} ({reason}). The car may be charging outside off-peak.",
+        "pt": "⚠️ OpenFob: não consegui {what} ({reason}). O carro pode estar a carregar fora do vazio.",
+        "en": "⚠️ OpenFob: could not {what} ({reason}). The car may be charging outside off-peak.",
     },
     # poller health alerts
     "alert.psa_auth": {
-        "pt": "🔑 PSACC: sessão PSA expirada, refaça o login em Definições",
-        "en": "🔑 PSACC: PSA session expired, sign in again in Settings",
+        "pt": "🔑 OpenFob: sessão PSA expirada, refaça o login em Definições",
+        "en": "🔑 OpenFob: PSA session expired, sign in again in Settings",
     },
     "alert.mqtt": {
-        "pt": "📡 PSACC: ligação MQTT à PSA em baixo há mais de 15 min; os comandos ao carro podem falhar.",
-        "en": "📡 PSACC: MQTT connection to PSA down for over 15 min; commands to the car may fail.",
+        "pt": "📡 OpenFob: ligação MQTT à PSA em baixo há mais de 15 min; os comandos ao carro podem falhar.",
+        "en": "📡 OpenFob: MQTT connection to PSA down for over 15 min; commands to the car may fail.",
     },
     "alert.psa_otp": {
-        "pt": "🔑 PSACC: a PSA pede nova validação. Refaça só o SMS e o PIN em Definições.",
-        "en": "🔑 PSACC: PSA needs a new validation. Redo only the SMS and PIN in Settings.",
+        "pt": "🔑 OpenFob: a PSA pede nova validação. Refaça só o SMS e o PIN em Definições.",
+        "en": "🔑 OpenFob: PSA needs a new validation. Redo only the SMS and PIN in Settings.",
     },
-    "alert.psa_restored": {"pt": "✅ PSACC: ligação à PSA reposta.", "en": "✅ PSACC: PSA connection restored."},
+    "alert.psa_restored": {"pt": "✅ OpenFob: ligação à PSA reposta.", "en": "✅ OpenFob: PSA connection restored."},
     "alert.no_data": {
-        "pt": "⚠️ PSACC: sem dados da PSA há {hours} h.",
-        "en": "⚠️ PSACC: no data from PSA for {hours} h.",
+        "pt": "⚠️ OpenFob: sem dados da PSA há {hours} h.",
+        "en": "⚠️ OpenFob: no data from PSA for {hours} h.",
     },
     # Controlo page commands
     "control.failed": {"pt": "O comando falhou: {name}", "en": "Command failed: {name}"},

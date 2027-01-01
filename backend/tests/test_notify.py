@@ -103,7 +103,7 @@ def test_long_message_truncated_to_discord_limit(post):
 def test_test_sends_confirmation(post):
     assert make(AppConfig(discord_webhook=URL)).test() is True
 
-    post.assert_called_once_with(URL, json={"content": "✅ PSACC ligado ao Discord"}, timeout=10)
+    post.assert_called_once_with(URL, json={"content": "✅ OpenFob ligado ao Discord"}, timeout=10)
 
 
 def test_queued_notifier_delivers_in_background_and_swallows_errors():

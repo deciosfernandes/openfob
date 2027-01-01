@@ -254,7 +254,7 @@ def test_account_alert_follows_language():
     env = tah.Env()
     env.session.state = "login_required"
     env.tick(60)
-    assert env.sent == [("psa_auth", "🔑 PSACC: PSA session expired, sign in again in Settings")]
+    assert env.sent == [("psa_auth", "🔑 OpenFob: PSA session expired, sign in again in Settings")]
 
 
 def test_discord_test_message_follows_language(monkeypatch):
@@ -262,7 +262,7 @@ def test_discord_test_message_follows_language(monkeypatch):
     monkeypatch.setattr(DiscordNotifier, "_post", lambda self, url, msg: sent.append(msg) or True)
     DiscordNotifier(lambda: AppConfig(discord_webhook="https://x", language="en")).test()
     DiscordNotifier(lambda: AppConfig(discord_webhook="https://x")).test()
-    assert sent == ["✅ PSACC connected to Discord", "✅ PSACC ligado ao Discord"]
+    assert sent == ["✅ OpenFob connected to Discord", "✅ OpenFob ligado ao Discord"]
 
 
 # ---- formatting helpers ---------------------------------------------------------------------------------------

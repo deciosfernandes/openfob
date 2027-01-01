@@ -16,6 +16,7 @@ import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { apiGet, apiSend, type AuthState } from '../api'
 import { useLocale, type Language } from '../i18n'
+import { Brand } from '../components/ui'
 
 export default function Login() {
   const navigate = useNavigate()
@@ -55,6 +56,9 @@ export default function Login() {
       <Card sx={{ width: '100%', maxWidth: 400 }}>
         <CardContent sx={{ p: { xs: 3, sm: 4 }, '&:last-child': { pb: { xs: 3, sm: 4 } } }}>
           <Box component="form" noValidate onSubmit={submit} aria-labelledby="login-title">
+            <Box sx={{ mb: 2.5 }}>
+              <Brand />
+            </Box>
             <Typography id="login-title" variant="h1" component="h1">
               {first ? t('login.setTitle') : t('login.title')}
             </Typography>

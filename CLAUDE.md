@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-psacc: single-user app that controls the cars of one PSA account (e.g. a Peugeot e-208) through PSA's reverse-engineered Connected Car v4 REST API
+OpenFob (display name; code, package, env vars and files stay `psacc`): single-user app that controls the cars of one PSA account (e.g. a Peugeot e-208) through PSA's reverse-engineered Connected Car v4 REST API
 and MQTT remote broker, and automates charging around the EDA (Azores) tri-hourly tariff: start at the
 beginning of the off-peak period (+offset), defer before it ends. `backend/` (Python package `psacc`, FastAPI) +
 `frontend/` (Vite/React/TS). One Docker image; all state in `/data`. UI text is pt-PT by default or English (`frontend/src/i18n`, `backend/psacc/i18n.py`;
