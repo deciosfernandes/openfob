@@ -7,6 +7,24 @@ import { Hint } from './ui'
 
 const TICK = { fill: 'var(--muted)', fontSize: 11 }
 
+const STEPS_H = [1, 2, 3, 4, 6, 12, 24]
+
+/** Whole local hours between two instants, at most `limit` of them: recharts would otherwise label every sample. */
+export function hourTicks(min: number, max: number, limit = 6): number[] {
+  for (const step of [...STEPS_H, Infinity]) {
+    const d = new Date(min)
+    d.setMinutes(0, 0, 0)
+    while (d.getTime() < min || (Number.isFinite(step) && d.getHours() % step !== 0)) d.setHours(d.getHours() + 1)
+    const ticks: number[] = []
+    // past the longest step: midnights, thinned to the limit
+    const jump = Number.isFinite(step) ? step : 24 * Math.ceil((max - min) / 86_400_000 / limit)
+    if (!Number.isFinite(step)) while (d.getHours() !== 0) d.setHours(d.getHours() + 1)
+    for (; d.getTime() <= max; d.setHours(d.getHours() + jump)) ticks.push(d.getTime())
+    if (ticks.length <= limit) return ticks
+  }
+  return []
+}
+
 export function BatteryChart({ samples }: { samples: BatterySample[] }) {
   const t = useT()
   if (samples.length < 2) return <Hint sx={{ mt: 1.5 }}>{t('chart.noBatteryData')}</Hint>
@@ -27,6 +45,7 @@ export function BatteryChart({ samples }: { samples: BatterySample[] }) {
             type="number"
             scale="time"
             domain={['dataMin', 'dataMax']}
+            ticks={hourTicks(data[0].t, data[data.length - 1].t)}
             tickFormatter={(ms: number) => fmtHour(new Date(ms))}
             tick={TICK}
             stroke="var(--border)"

@@ -18,6 +18,8 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 
 ### Fixed
 
+- Dashboard battery chart: the time axis shows a few whole-hour labels instead of one overlapping label per
+  reading.
 - Start-up no longer logs six harmless `could not read the locale` warnings.
 - Image build: the frontend is built once, on the builder's own platform, instead of once per target
   architecture. The release workflow hung on `npm ci` under arm64 emulation.
