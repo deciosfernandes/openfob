@@ -10,7 +10,21 @@ import { useState, type ReactNode } from 'react'
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { apiGet, type Consumption } from '../api'
 import { CardGrid, PageHeader, Section, Segmented, StatCard } from '../components/ui'
-import { consumptionUnit, currencySymbol, distanceUnit, distanceValue, fmtDate, fmtDistance, fmtMoney, fmtNum, fmtPct, per100Value } from '../format'
+import {
+  consumptionUnit,
+  consumptionValue,
+  currencySymbol,
+  distanceUnit,
+  distanceValue,
+  fmtConsumptionNumber,
+  fmtConsumptionValue,
+  fmtDate,
+  fmtDistance,
+  fmtMoney,
+  fmtNum,
+  fmtPct,
+  per100Value,
+} from '../format'
 import { useT, type MessageKey } from '../i18n'
 import { azoresDay, shiftDay, shortDay, shortMonth } from '../lib/period'
 
@@ -67,12 +81,13 @@ export default function Consumo() {
 
   const d = q.data
   const label = (k: string) => (d?.bucket === 'month' ? shortMonth(k) : shortDay(k))
-  // Charts plot display units (km or mi); the data stays in km.
+  // Charts plot display units (km or mi, and the chosen consumption unit; null where it has no value); the data
+  // stays in km and kWh/100 km.
   const series = (d?.series ?? []).map((p) => ({
     ...p,
     label: label(p.key),
     km: distanceValue(p.km),
-    kwh_100km: p.kwh_100km == null ? null : per100Value(p.kwh_100km),
+    kwh_100km: p.kwh_100km == null ? null : consumptionValue(p.kwh_100km),
   }))
   const charged = d?.charged_kwh ?? 0
   const share = (n: number) => (charged > 0 ? fmtPct((n / charged) * 100) : '—')
@@ -129,7 +144,7 @@ export default function Consumo() {
           <CardGrid cols={3}>
             <StatCard
               label={t('consumption.avgConsumption')}
-              value={d.kwh_100km != null ? fmtNum(per100Value(d.kwh_100km)) : '—'}
+              value={d.kwh_100km != null ? fmtConsumptionValue(d.kwh_100km) : '—'}
               unit={consumptionUnit()}
               note={d.unknown_trips > 0 ? t('consumption.unknownTrips', { count: d.unknown_trips }) : t('consumption.approxNote')}
             />
@@ -181,7 +196,7 @@ export default function Consumo() {
                     formatter={(v, name, item) =>
                       item.dataKey === 'km'
                         ? [`${fmtNum(Number(v))} ${distanceUnit()}`, name]
-                        : [`${fmtNum(Number(v))} ${consumptionUnit()}`, name]
+                        : [`${fmtConsumptionNumber(Number(v))} ${consumptionUnit()}`, name]
                     }
                   />
                   <Legend wrapperStyle={LEGEND} />

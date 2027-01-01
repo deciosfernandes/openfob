@@ -362,7 +362,7 @@ function PasswordCard() {
   )
 }
 
-/** Language, date order, units and currency symbol; saving switches the whole UI at once (shared queries). */
+/** Language, date order, units, consumption unit and currency symbol; saving switches the whole UI at once (shared queries). */
 function LocaleCard({ saved }: { saved: Settings }) {
   const t = useT()
   const active = useLocale().locale

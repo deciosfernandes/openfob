@@ -14,7 +14,7 @@ afterEach(() => {
   applyLocale(DEFAULT_LOCALE)
 })
 
-const LOCALE = { language: 'pt', date_format: 'dmy', units: 'metric', currency: 'EUR' }
+const LOCALE = { language: 'pt', date_format: 'dmy', units: 'metric', currency: 'EUR', consumption: 'per_100' }
 const HOME = { id: 1, name: 'Casa', kind: 'home', lat: 37.74, lon: -25.67, radius_m: 150, price_eur_kwh: null }
 const CONNECTED = { psa_connected: true, otp_ready: true, psa_state: 'ok', vin: 'VIN1', vins: ['VIN1'] }
 const DISCONNECTED = { psa_connected: false, otp_ready: false, psa_state: 'login_required', vin: null, vins: [] }
@@ -91,9 +91,10 @@ describe('Welcome', () => {
     fireEvent.click(screen.getByRole('radio', { name: /AAAA-MM-DD/ }))
     fireEvent.click(screen.getByRole('radio', { name: /Imperial/ }))
     fireEvent.click(screen.getByRole('radio', { name: /GBP/ }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Wh/mi' }))
     click('Continuar')
     const heading = await step('Conta PSA')
-    expect(body(call(f, '/api/settings', 'PUT'))).toEqual({ locale: { date_format: 'ymd', units: 'imperial', currency: 'GBP' } })
+    expect(body(call(f, '/api/settings', 'PUT'))).toEqual({ locale: { date_format: 'ymd', units: 'imperial', currency: 'GBP', consumption: 'wh_per_unit' } })
     expect(document.activeElement).toBe(heading)
   })
 

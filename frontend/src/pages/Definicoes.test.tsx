@@ -81,13 +81,31 @@ describe('Definicoes language & region', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^AAAA-MM-DD — \d{4}-\d{2}-\d{2}$/ }))
     fireEvent.click(screen.getByRole('radio', { name: /Imperial/ }))
     fireEvent.click(screen.getByRole('radio', { name: '£ GBP' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'mi/kWh' }))
+    expect(screen.getByText(/quanto maior, melhor/)).toBeTruthy()
     expect(screen.getByText(/os valores não são convertidos/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await waitFor(() => expect(f.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(true))
     const put = f.mock.calls.find(([, i]) => i?.method === 'PUT')!
     expect(put[0]).toBe('/api/settings')
-    expect(JSON.parse(put[1]?.body as string)).toEqual({ locale: { language: 'en', date_format: 'ymd', units: 'imperial', currency: 'GBP' } })
+    expect(JSON.parse(put[1]?.body as string)).toEqual({ locale: { language: 'en', date_format: 'ymd', units: 'imperial', currency: 'GBP', consumption: 'efficiency' } })
     expect(await screen.findByText('Guardado')).toBeTruthy()
+  })
+})
+
+describe('Definicoes consumption unit', () => {
+  it('offers the three units in the chosen distance unit, per 100 km by default', async () => {
+    setup('/definicoes?tab=idioma')
+    const group = within(await screen.findByRole('group', { name: 'Consumo' }))
+    expect(group.getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual(['kWh/100 km', 'Wh/km', 'km/kWh'])
+    expect((group.getByRole('radio', { name: 'kWh/100 km' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(/quanto menor, melhor/)).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Métrico (km)' })).toBeTruthy() // the units no longer name a consumption unit
+    fireEvent.click(screen.getByRole('radio', { name: 'Imperial (mi)' }))
+    expect(group.getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual(['kWh/100 mi', 'Wh/mi', 'mi/kWh'])
+    fireEvent.click(group.getByRole('radio', { name: 'Wh/mi' }))
+    expect(screen.getByText(/quanto menor, melhor/)).toBeTruthy()
+    expect(screen.queryByText(/quanto maior, melhor/)).toBeNull()
   })
 })
 

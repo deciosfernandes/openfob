@@ -13,7 +13,7 @@ from sqlmodel import Field as SQLField
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from . import settings
-from .i18n import Currency, DateFormat, Language, Units, t
+from .i18n import ConsumptionUnit, Currency, DateFormat, Language, Units, t
 from .history.charges import ChargeSample, ChargeSession, session_kwh
 from .history.cost import session_cost
 from .history.trips import Trip
@@ -45,6 +45,7 @@ class AppConfig(BaseModel):
     date_format: DateFormat = "dmy"
     units: Units = "metric"
     currency: Currency = "EUR"  # symbol only: amounts are stored as entered, never converted
+    consumption: ConsumptionUnit = "per_100"  # display only (frontend): the API always serves kWh/100 km
 
 
 _CAR_FIELDS = {"automation_enabled", "battery_limit_enabled", "offset_min", "battery_limit", "battery_capacity_kwh"}

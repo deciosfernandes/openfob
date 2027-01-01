@@ -1,5 +1,6 @@
 """Language (pt/en) and locale settings: every server text follows AppConfig.language when it is produced."""
 
+import json
 from datetime import UTC, date, datetime
 
 import pytest
@@ -103,16 +104,52 @@ def test_setup_rejects_unknown_language(client):
 
 def test_settings_locale_defaults_and_partial_round_trip(logged):
     assert logged.get("/api/settings").json()["locale"] == {
-        "language": "pt", "date_format": "dmy", "units": "metric", "currency": "EUR",
+        "language": "pt", "date_format": "dmy", "units": "metric", "currency": "EUR", "consumption": "per_100",
     }  # fmt: skip
     r = logged.put("/api/settings", json={"locale": {"units": "imperial", "currency": "USD"}})
     assert r.status_code == 200
-    assert r.json()["locale"] == {"language": "pt", "date_format": "dmy", "units": "imperial", "currency": "USD"}
+    assert r.json()["locale"] == {
+        "language": "pt", "date_format": "dmy", "units": "imperial", "currency": "USD", "consumption": "per_100",
+    }  # fmt: skip
     r = logged.put("/api/settings", json={"locale": {"language": "en", "date_format": "ymd"}})
-    assert r.json()["locale"] == {"language": "en", "date_format": "ymd", "units": "imperial", "currency": "USD"}
+    assert r.json()["locale"] == {
+        "language": "en", "date_format": "ymd", "units": "imperial", "currency": "USD", "consumption": "per_100",
+    }  # fmt: skip
     assert logged.get("/api/settings").json()["locale"] == r.json()["locale"]
     logged.put("/api/settings", json={"refresh_min": 7})  # other settings leave the locale alone
     assert logged.get("/api/settings").json()["locale"]["language"] == "en"
+
+
+@pytest.mark.parametrize("value", ["per_100", "wh_per_unit", "efficiency"])
+def test_settings_consumption_unit_round_trip(logged, value):
+    r = logged.put("/api/settings", json={"locale": {"consumption": value}})
+    assert (r.status_code, r.json()["locale"]["consumption"]) == (200, value)
+    assert logged.get("/api/settings").json()["locale"]["consumption"] == value
+    assert store.get_config().consumption == value
+    assert store.get_config().units == "metric"  # the distance unit is a separate setting
+
+
+def test_settings_consumption_unit_bad_value_422(logged):
+    r = logged.put("/api/settings", json={"locale": {"consumption": "mpg"}})
+    assert (r.status_code, r.json()["detail"]) == (422, "Unidade de consumo: valor inválido")
+    set_locale(language="en")
+    r = logged.put("/api/settings", json={"locale": {"consumption": "mpg"}})
+    assert (r.status_code, r.json()["detail"]) == (422, "Consumption unit: invalid value")
+    assert store.get_config().consumption == "per_100"
+
+
+def test_config_stored_before_the_consumption_setting_reads_per_100(logged):
+    old = store.get_config().model_dump(mode="json")
+    del old["consumption"]
+    old["units"] = "imperial"
+    with store._session() as s:  # what a database from before this setting holds
+        s.merge(store.ConfigRow(id=1, data=json.dumps(old)))
+        s.commit()
+    cfg = store.get_config()
+    assert (cfg.consumption, cfg.units) == ("per_100", "imperial")
+    assert logged.get("/api/settings").json()["locale"] == {
+        "language": "pt", "date_format": "dmy", "units": "imperial", "currency": "EUR", "consumption": "per_100",
+    }  # fmt: skip
 
 
 def test_settings_locale_bad_values_422_in_current_language(logged):

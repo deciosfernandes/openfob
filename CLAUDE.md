@@ -223,11 +223,13 @@ changes what the image runs still needs a CHANGELOG line and a release).
   `field.*` labels; `pt_detail` is an alias), tariff/place validation errors, activity lines, decision reasons,
   Discord messages and the notification catalogue (`NotificationType.label/description/group` are properties).
   Stored texts (activity, `LastCommand.reason`) keep the language they were written in. Locale settings are global
-  (`AppConfig.language` pt|en, `date_format` dmy|ymd|mdy, `units` metric|imperial, `currency` EUR|GBP|USD; defaults
-  pt/dmy/metric/EUR): helpers `fmt_num/fmt_pct/fmt_kwh/fmt_money/fmt_distance/fmt_date/fmt_time/fmt_duration` (decimal
+  (`AppConfig.language` pt|en, `date_format` dmy|ymd|mdy, `units` metric|imperial, `currency` EUR|GBP|USD, `consumption`
+  per_100|wh_per_unit|efficiency = kWh/100 km, Wh/km, km/kWh, in mi when imperial: display only, converted by the
+  frontend, the API always serves `kwh_100km`, no server text shows consumption; defaults pt/dmy/metric/EUR/per_100;
+  a stored config without a key reads as its default): helpers `fmt_num/fmt_pct/fmt_kwh/fmt_money/fmt_distance/fmt_date/fmt_time/fmt_duration` (decimal
   comma for pt; currency symbol only, never converted; miles for display only). `GET /api/auth/state` adds `language`
   (public), `POST /api/auth/setup` takes optional `language`, `GET/PUT /api/settings` has a partial `locale` object
-  (unknown keys and bad values: 422). Keep pt texts unchanged where tests assert them; add both languages per key.
+  (the five keys above; unknown keys and bad values: 422). Keep pt texts unchanged where tests assert them; add both languages per key.
 - `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`). `api/__init__`
   builds `app.state.cars` (vin -> `CarRuntime(gateway, engine, poller)`, default first; `app.state.gateway/engine/
   poller` = default car) and resolves the car of a request from the `X-PSACC-VIN` header, else the car selected in
@@ -267,6 +269,9 @@ set up" banner: MUI Stepper over region (`components/LocaleFields.tsx`, shared w
 /api/settings {locale}`), PSA account (`SetupWizard`; "Continue" once `/api/setup/state` says connected with OTP ready),
 Home (`POST /api/places/from-car`) and a summary; steps are skippable, nothing records that it was finished), `components/`
 (`ui.tsx` shared primitives: PageHeader, Section, StatCard, CardGrid, Segmented, ConfirmButton, Hint; TariffEditor,
-SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers), `format.ts`
-(pt-PT formatting). MiniMap uses plain leaflet on purpose: react-leaflet is not used because its Hippocratic License
+SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers; `ticks.ts`: `timeTicks`/`hourTicks`, the explicit ticks
+of the numeric time axes of BatteryChart and ChargeCurve), `format.ts`
+(formatting in the active locale; consumption arrives as kWh/100 km and goes through `consumptionValue` (charts, null
+when distance per kWh has no value), `fmtConsumptionValue`/`fmtConsumption` and `consumptionUnit()`, which follow the
+`consumption` and `units` settings; `per100Value` is for cost per 100 km/mi only). MiniMap uses plain leaflet on purpose: react-leaflet is not used because its Hippocratic License
 conflicts with this project's GPL-3.0. Tests are vitest + Testing Library next to the code.

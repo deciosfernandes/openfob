@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   ageText,
   consumptionUnit,
+  consumptionUnitFor,
+  consumptionValue,
   currencySymbol,
   distanceUnit,
   distanceValue,
   fmtClock,
   fmtConsumption,
+  fmtConsumptionNumber,
+  fmtConsumptionValue,
   fmtCostPer100,
   fmtDate,
   fmtDateTime,
@@ -159,6 +163,82 @@ describe('format: units', () => {
     expect([distanceUnit(), speedUnit(), consumptionUnit()]).toEqual(['mi', 'mph', 'kWh/100 mi'])
     expect(distanceValue(160.9344)).toBeCloseTo(100)
     expect(per100Value(10)).toBeCloseTo(16.09344) // per 100 mi is more than per 100 km
+  })
+})
+
+describe('format: consumption unit chosen by the user', () => {
+  it('per 100 (default): kWh/100 km with one decimal, kWh/100 mi when imperial', () => {
+    expect(consumptionUnit()).toBe('kWh/100 km')
+    expect(consumptionValue(15.24)).toBe(15.24)
+    expect(fmtConsumptionValue(15.24)).toBe('15,2')
+    expect(fmtConsumption(15.24)).toBe('15,2 kWh/100 km')
+    expect(fmtConsumption(0)).toBe('0,0 kWh/100 km')
+    use({ units: 'imperial' })
+    expect(consumptionUnit()).toBe('kWh/100 mi')
+    expect(consumptionValue(10)).toBeCloseTo(16.09344)
+    expect(fmtConsumptionValue(10)).toBe('16,1')
+    expect(fmtConsumption(10)).toBe('16,1 kWh/100 mi')
+  })
+  it('Wh per unit: an integer, Wh/km or Wh/mi', () => {
+    use({ consumption: 'wh_per_unit' })
+    expect(consumptionUnit()).toBe('Wh/km')
+    expect(consumptionValue(15)).toBe(150) // 15 kWh/100 km = 150 Wh/km
+    expect(fmtConsumptionValue(15.24)).toBe('152')
+    expect(fmtConsumption(15.24)).toBe('152 Wh/km')
+    expect(fmtConsumption(0)).toBe('0 Wh/km')
+    expect(fmtConsumptionNumber(152.4)).toBe('152')
+    use({ consumption: 'wh_per_unit', units: 'imperial' })
+    expect(consumptionUnit()).toBe('Wh/mi')
+    expect(consumptionValue(10)).toBeCloseTo(160.9344)
+    expect(fmtConsumption(10)).toBe('161 Wh/mi')
+  })
+  it('efficiency: distance per kWh with two decimals, km/kWh or mi/kWh', () => {
+    use({ consumption: 'efficiency' })
+    expect(consumptionUnit()).toBe('km/kWh')
+    expect(consumptionValue(15)).toBeCloseTo(6.6667, 4) // 15 kWh/100 km = 6.67 km/kWh
+    expect(consumptionValue(20)).toBe(5)
+    expect(fmtConsumptionValue(15)).toBe('6,67')
+    expect(fmtConsumption(15)).toBe('6,67 km/kWh')
+    expect(fmtConsumption(20)).toBe('5,00 km/kWh')
+    expect(fmtConsumptionNumber(6.666)).toBe('6,67')
+    use({ consumption: 'efficiency', units: 'imperial', language: 'en' })
+    expect(consumptionUnit()).toBe('mi/kWh')
+    expect(consumptionValue(16.09344)).toBeCloseTo(100 / 16.09344 / 1.609344, 6) // fewer miles than km per kWh
+    expect(consumptionValue(15)).toBeCloseTo(4.1425, 4)
+    expect(fmtConsumption(15)).toBe('4.14 mi/kWh')
+  })
+  it('efficiency of a zero or negative consumption is unknown, never Infinity', () => {
+    use({ consumption: 'efficiency' })
+    for (const v of [0, -0, -3, Number.NaN]) {
+      expect(consumptionValue(v)).toBeNull()
+      expect(fmtConsumptionValue(v)).toBe('—')
+      expect(fmtConsumption(v)).toBe('—')
+    }
+    expect(consumptionValue(0.001)).toBeCloseTo(100000)
+    use({ consumption: 'efficiency', units: 'imperial' })
+    expect(consumptionValue(0)).toBeNull()
+    expect(fmtConsumption(0)).toBe('—')
+  })
+  it('the other modes keep zero as a value', () => {
+    expect(consumptionValue(0)).toBe(0)
+    use({ consumption: 'wh_per_unit' })
+    expect(consumptionValue(0)).toBe(0)
+  })
+  it('one decimal for a per-100 number already in display units', () => {
+    expect(fmtConsumptionNumber(16.09)).toBe('16,1')
+  })
+  it('names the unit of any mode and distance unit (settings labels), whatever the active locale', () => {
+    use({ consumption: 'efficiency', units: 'imperial' })
+    expect((['per_100', 'wh_per_unit', 'efficiency'] as const).map((m) => consumptionUnitFor(m, 'metric'))).toEqual(['kWh/100 km', 'Wh/km', 'km/kWh'])
+    expect((['per_100', 'wh_per_unit', 'efficiency'] as const).map((m) => consumptionUnitFor(m, 'imperial'))).toEqual(['kWh/100 mi', 'Wh/mi', 'mi/kWh'])
+  })
+  it('cost per 100 and per100Value do not follow the consumption unit', () => {
+    use({ consumption: 'efficiency' })
+    expect(per100Value(2.1)).toBe(2.1)
+    expect(fmtCostPer100(2.1)).toBe('2,10 €/100 km')
+    use({ consumption: 'wh_per_unit', units: 'imperial' })
+    expect(per100Value(10)).toBeCloseTo(16.09344)
+    expect(fmtCostPer100(1)).toBe('1,61 €/100 mi')
   })
 })
 

@@ -63,7 +63,8 @@ Personal web app to monitor and control PSA/Stellantis electric cars (tested wit
 - **Preferences live on the server** — theme, selected car and dashboard layouts are the same on every device;
   the browser keeps only the session cookie.
 - **Portuguese (pt-PT) or English**, chosen at first run and changeable later; date format (DD/MM/YYYY,
-  YYYY-MM-DD, MM/DD/YYYY), metric or imperial units (display only) and currency symbol (€, £, $ — amounts are
+  YYYY-MM-DD, MM/DD/YYYY), metric or imperial units (display only), consumption shown as kWh/100 km, Wh/km or
+  km/kWh (per mile with imperial units) and currency symbol (€, £, $ — amounts are
   never converted). 24-hour clock, `Atlantic/Azores` timezone.
 - **Discord notifications** with a switch per type: PSA session lost, MQTT down, command failed or confirmed,
   charge started/ended (energy, cost, final battery, duration), battery limit reached, cable plugged/unplugged
@@ -118,7 +119,7 @@ Open `http://<server>:3208` (host port set in `docker-compose.yml`; the containe
 Open the app: after you choose the language and set the app password, a guided setup takes you through the rest.
 The PSA account and Home steps can be skipped and done later in Settings.
 
-1. **Region**: date format, units and currency symbol.
+1. **Region**: date format, units, consumption unit and currency symbol.
 2. **PSA account**: pick the app (MyPeugeot, MyCitroën, …), country and account credentials, then request the SMS
    code and enter it together with your mobile app PIN. Every car of the account is added. If the automatic login
    fails, the app shows a link to finish the login manually, with step-by-step instructions: paste the `mymap://…`

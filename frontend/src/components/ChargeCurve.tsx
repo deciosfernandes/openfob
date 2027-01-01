@@ -4,6 +4,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import type { ChargeSample } from '../api'
 import { distanceValue, fmtHour, fmtPct, speedUnit } from '../format'
 import { useT } from '../i18n'
+import { timeTicks } from '../lib/ticks'
 
 const TICK = { fill: 'var(--muted)', fontSize: 11 }
 
@@ -18,13 +19,15 @@ export function ChargeCurve({ samples }: { samples: ChargeSample[] }) {
     )
   }
   const data = samples.map((s) => ({ t: new Date(s.at).getTime(), soc: s.soc, rate: s.rate_kmh == null ? null : distanceValue(s.rate_kmh) }))
+  // a few ticks on round times (20 min to 12 h charges); recharts' own when the span has none (an empty list hides the labels)
+  const ticks = timeTicks(data[0].t, data[data.length - 1].t)
   return (
     <Box sx={{ mt: 1.5 }}>
       <Box sx={{ height: 200 }} role="img" aria-label={t('chart.chargeCurve')}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 6, right: 0, bottom: 0, left: -18 }}>
             <CartesianGrid stroke="var(--border)" vertical={false} />
-            <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={(ms: number) => fmtHour(new Date(ms))} tick={TICK} stroke="var(--border)" minTickGap={40} />
+            <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks.length ? ticks : undefined} tickFormatter={(ms: number) => fmtHour(new Date(ms))} tick={TICK} stroke="var(--border)" minTickGap={40} />
             <YAxis yAxisId="soc" domain={[0, 100]} ticks={[0, 50, 100]} tickFormatter={(v: number) => `${v}%`} tick={TICK} stroke="var(--border)" />
             <YAxis yAxisId="rate" orientation="right" tick={TICK} stroke="var(--border)" />
             <Tooltip

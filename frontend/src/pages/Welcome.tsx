@@ -70,7 +70,12 @@ function Wizard() {
   const home = places.data?.find((p) => p.kind === 'home')
   const positionAge = status.data?.position_age_min ?? null
 
-  const region: Region = { date_format: draft.date_format ?? locale.date_format, units: draft.units ?? locale.units, currency: draft.currency ?? locale.currency }
+  const region: Region = {
+    date_format: draft.date_format ?? locale.date_format,
+    units: draft.units ?? locale.units,
+    currency: draft.currency ?? locale.currency,
+    consumption: draft.consumption ?? locale.consumption,
+  }
   const saveRegion = useMutation({
     mutationFn: (r: Region) => apiSend<{ locale?: Locale }>('PUT', '/api/settings', { locale: r }),
     onSuccess: (d, r) => {

@@ -4,13 +4,15 @@ import FormControlLabel from '@mui/material/FormControlLabel'
 import FormLabel from '@mui/material/FormLabel'
 import Radio from '@mui/material/Radio'
 import RadioGroup from '@mui/material/RadioGroup'
-import { useT, type Currency, type DateFormat, type Locale, type Units } from '../i18n'
+import { consumptionUnitFor } from '../format'
+import { useT, type ConsumptionUnit, type Currency, type DateFormat, type Locale, type Units } from '../i18n'
 import { azoresDay } from '../lib/period'
 import { Hint } from './ui'
 
-export type Region = Pick<Locale, 'date_format' | 'units' | 'currency'>
+export type Region = Pick<Locale, 'date_format' | 'units' | 'currency' | 'consumption'>
 
 const DATE_FORMATS: DateFormat[] = ['dmy', 'ymd', 'mdy']
+const CONSUMPTION_UNITS: ConsumptionUnit[] = ['per_100', 'wh_per_unit', 'efficiency']
 const CURRENCIES: { value: Currency; symbol: string }[] = [
   { value: 'EUR', symbol: '€' },
   { value: 'GBP', symbol: '£' },
@@ -38,7 +40,7 @@ export function Choice<T extends string>({ label, value, onChange, options }: { 
   )
 }
 
-/** Date order, units and currency symbol: three grid cells, shared by Definições and the first-run wizard. */
+/** Date order, units, consumption unit and currency symbol: four grid cells, shared by Definições and the first-run wizard. */
 export function RegionFields({ value, onChange }: { value: Region; onChange: (patch: Partial<Region>) => void }) {
   const t = useT()
   return (
@@ -58,6 +60,15 @@ export function RegionFields({ value, onChange }: { value: Region; onChange: (pa
           { value: 'imperial', label: t('locale.units.imperial') },
         ]}
       />
+      <Box sx={{ minWidth: 0 }}>
+        <Choice<ConsumptionUnit>
+          label={t('locale.consumption')}
+          value={value.consumption}
+          onChange={(v) => onChange({ consumption: v })}
+          options={CONSUMPTION_UNITS.map((c) => ({ value: c, label: consumptionUnitFor(c, value.units) }))}
+        />
+        <Hint sx={{ mt: 0.5 }}>{t(value.consumption === 'efficiency' ? 'locale.consumption.higherBetter' : 'locale.consumption.lowerBetter')}</Hint>
+      </Box>
       <Box sx={{ minWidth: 0 }}>
         <Choice<Currency>
           label={t('locale.currency')}

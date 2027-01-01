@@ -17,11 +17,15 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 - Guided first-run setup: after you set the app password, a wizard walks you through region (date format, units,
   currency), the PSA account and creating Home from the car's position, and ends with what is left to check. The
   account and Home steps can be skipped; while the PSA account is not set up, a banner reopens the wizard.
+- Choose how consumption is shown in Settings → Language & region (and in the first-run wizard): kWh/100 km
+  (the default), Wh/km or km/kWh, per mile with imperial units. Display only: stored data does not change.
 
 ### Fixed
 
 - Dashboard battery chart: the time axis shows a few whole-hour labels instead of one overlapping label per
   reading.
+- Charge curve (Charges): the time axis shows a few labels on round times (every 5 minutes to every few hours,
+  by the length of the charge) instead of one per reading.
 - Start-up no longer logs six harmless `could not read the locale` warnings.
 - Image build: the frontend is built once, on the builder's own platform, instead of once per target
   architecture. The release workflow hung on `npm ci` under arm64 emulation.

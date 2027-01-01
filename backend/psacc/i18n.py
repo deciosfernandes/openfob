@@ -27,6 +27,8 @@ Language = Literal["pt", "en"]
 DateFormat = Literal["dmy", "ymd", "mdy"]
 Units = Literal["metric", "imperial"]
 Currency = Literal["EUR", "GBP", "USD"]
+# how the interface shows consumption (per 100 km|mi, Wh per km|mi, km|mi per kWh); no server text shows it
+ConsumptionUnit = Literal["per_100", "wh_per_unit", "efficiency"]
 
 LANGUAGES: tuple[str, ...] = ("pt", "en")
 DEFAULT_LANGUAGE = "pt"
@@ -223,6 +225,7 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "field.date_format": {"pt": "Formato de data", "en": "Date format"},
     "field.units": {"pt": "Unidades", "en": "Units"},
     "field.currency": {"pt": "Moeda", "en": "Currency"},
+    "field.consumption": {"pt": "Unidade de consumo", "en": "Consumption unit"},
     "field.since": {"pt": "Data", "en": "Date"},
     "field.vat_pct": {"pt": "IVA", "en": "VAT"},
     # auth

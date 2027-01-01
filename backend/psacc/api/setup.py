@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .. import setup_flow, store
-from ..i18n import Currency, DateFormat, Language, Units, t
+from ..i18n import ConsumptionUnit, Currency, DateFormat, Language, Units, t
 from ..notify import NOTIFICATION_KEYS, NOTIFICATION_TYPES, notification_settings
 from ..psa.constants import BRAND
 from ..psa.otp.otp import OtpServerError
@@ -53,9 +53,10 @@ class LocaleIn(BaseModel):
     date_format: DateFormat | None = None
     units: Units | None = None
     currency: Currency | None = None
+    consumption: ConsumptionUnit | None = None
 
 
-_LOCALE_KEYS = ("language", "date_format", "units", "currency")
+_LOCALE_KEYS = ("language", "date_format", "units", "currency", "consumption")
 
 
 class SettingsIn(BaseModel):
