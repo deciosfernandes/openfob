@@ -1,0 +1,98 @@
+name: Bug report
+description: Something in OpenFob does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. Before you write:
+
+        - Search the [open and closed issues](https://github.com/deciosfernandes/openfob/issues?q=is%3Aissue) first.
+        - If the app works but **your car behaves differently** from what the app expects (program hour, deferred
+          charge, plug or charge state), use the **Car compatibility** form instead.
+        - A security problem is never reported here: use
+          [private vulnerability reporting](https://github.com/deciosfernandes/openfob/security/advisories/new).
+
+        **This issue is public.** Never post your VIN, tokens, the car's position or home address, your PSA account
+        email, the SMS code, the PIN, or any file from the `data` folder (`psa_session.json`, `psacc.db`, `certs/`).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, on which page or at which moment. Screenshots help; crop out the map, VIN and addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        The shortest list of steps that shows the problem. Say if it also happens in demo mode (`PSACC_FAKE=1`):
+        a bug that shows there can be fixed without a car.
+      placeholder: |
+        1. Open Automation
+        2. Set the offset to ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and commit
+      description: Open `http://<server>:3208/api/health` and copy the `version` and `commit` values.
+      placeholder: "version 1.0.2, commit 9cb2877"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it is installed
+      options:
+        - Published image (deciosfernandes/openfob)
+        - Image built locally from a checkout
+        - Running from source, without Docker
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: Machine, operating system and architecture of the server.
+      placeholder: "Raspberry Pi 4, Raspberry Pi OS 64-bit (arm64), Docker 27"
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device (interface problems only)
+      placeholder: "Firefox 133 on Android, phone in portrait"
+  - type: input
+    id: car
+    attributes:
+      label: Car (if the problem involves the car)
+      description: Brand, model, year and the country of the account. Never the VIN.
+      placeholder: "Peugeot e-208, 2021, Portugal"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: >-
+        From Settings → Logs (set the time range around the problem and download) or `data/logs/psacc.log`. Paste
+        only the lines around the problem. The app log is written without tokens, PIN, SMS code, VIN or position,
+        but read what you paste anyway and replace anything personal with a placeholder such as `<VIN>` or
+        `<EMAIL>`. Container output (`docker compose logs`) and browser network captures are not filtered the
+        same way: check them line by line.
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed VIN, tokens, position and account details from the text, logs and screenshots above.
+          required: true
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true

@@ -1,0 +1,121 @@
+name: Car compatibility report
+description: Your car, brand or country behaves differently from what OpenFob expects.
+labels: ["car-compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        OpenFob talks to a reverse-engineered PSA API and its rules were measured on one car (a Peugeot e-208 in the
+        Azores, see [`backend/psacc/psa/NOTES.md`](https://github.com/deciosfernandes/openfob/blob/main/backend/psacc/psa/NOTES.md)).
+        Other models, brands, years and countries can answer differently. A careful report of **what the app showed
+        against what the car really did** is the only way those differences get fixed: the maintainer cannot test
+        your car.
+
+        Reports that everything works on a car not yet listed are welcome too.
+
+        **This issue is public.** Never post your VIN, tokens, the car's position or home address, your PSA account
+        email, the SMS code, the PIN, or any file from the `data` folder.
+  - type: dropdown
+    id: brand
+    attributes:
+      label: Brand
+      options:
+        - Peugeot
+        - Citroën
+        - DS
+        - Opel
+        - Vauxhall
+        - Other (say which below)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and powertrain
+      placeholder: "e-2008, electric (or: 3008 plug-in hybrid)"
+    validations:
+      required: true
+  - type: input
+    id: year
+    attributes:
+      label: Model year
+      placeholder: "2022"
+    validations:
+      required: true
+  - type: input
+    id: country
+    attributes:
+      label: Country of the account and time zone of the car
+      description: The car's time zone matters, because the program hour is read in local time on the measured car.
+      placeholder: "France, Europe/Paris"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenFob version and commit
+      description: From `http://<server>:3208/api/health`.
+      placeholder: "version 1.0.2, commit 9cb2877"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: What differs
+      multiple: true
+      options:
+        - Account setup (login, SMS code, PIN)
+        - Car not listed or wrong car data
+        - Battery level, range or data age
+        - Plugged-in or charging state
+        - Starting a charge
+        - Deferring a charge, or the program hour
+        - Battery limit
+        - Other remote commands
+        - Position, trips or mileage
+        - Nothing, it all works (compatibility confirmation)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: app-showed
+    attributes:
+      label: What the app showed or did
+      description: The state on the dashboard, the command sent, the activity line or notification, with the time.
+      placeholder: "At 22:05 the app sent 'defer' with program hour 00:10 and showed 'Deferred'."
+    validations:
+      required: true
+  - type: textarea
+    id: car-did
+    attributes:
+      label: What the car really did
+      description: >-
+        What you saw on the car, its screen, the charger or the official app, with the time. Say how you know
+        (watched it, charger log, official app).
+      placeholder: "The charge did not stop. The car's screen showed a programmed start at 01:10, one hour later."
+    validations:
+      required: true
+  - type: textarea
+    id: repeat
+    attributes:
+      label: How often
+      description: Once, sometimes or every time? Anything that seems to trigger it?
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted log lines
+      description: >-
+        From Settings → Logs or `data/logs/psacc.log`, for the minutes around the event. The `obs rest` and
+        `obs mqtt` lines, the command lines and any warning are the useful ones. The app log names cars as
+        `car0`, `car1` and is written without VIN, tokens or position, but read what you paste anyway and replace
+        anything personal with a placeholder such as `<VIN>` or `<EMAIL>`. Do not paste raw API responses without
+        removing `vin`, `id`, coordinates and addresses.
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed VIN, tokens, position and account details from the text, logs and screenshots above.
+          required: true
+        - label: I can run a test build or collect more logs if asked.
