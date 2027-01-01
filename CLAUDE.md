@@ -114,7 +114,8 @@ HTTP-library debug logs can print the login request URL.
   60 min counts only if both odometers are known and unchanged, else "unknown".
 - `automation/decide.py`: pure policy (state in, command out; takes the car's `CarConfig`). `automation/engine.py`
   (one per car, using its `CarStore`) applies it, stores the
-  program hour sent with each command (re-sends defer when the next vazio start changes), verifies the effect
+  program hour sent with each command (re-sends defer when the next vazio start changes; a battery-limit defer programs an hour that has just passed and
+  is re-sent when that hour is less than 2 h away, so the car never starts on its own above the limit), verifies the effect
   after a ~20 s settle following a wakeup, retries (60/180/600 s), alerts once per failure episode; manual
   "Carregar agora" override is persisted and cleared on unplug. `Engine.close()` is terminal. The battery limit
   (default 80%) applies everywhere while charging (independent of the tariff automation switch; controlled by its own

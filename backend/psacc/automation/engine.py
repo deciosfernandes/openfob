@@ -35,6 +35,8 @@ RETRY_DELAYS_S = (60, 180, 600)  # wait after failed attempt 1, 2, 3 before re-c
 MAX_ATTEMPTS = len(RETRY_DELAYS_S)
 SETTLE_S = 20  # after the verification wakeup, wait this long before re-reading (as the poller does)
 FALLBACK_PROGRAM_HOUR = (0, 0)
+# a limit defer is sent again when its programmed hour is this close: more than the 60 min between two reads
+LIMIT_REPROGRAM_AHEAD_MIN = 120
 
 
 class Notifier(Protocol):
@@ -376,7 +378,7 @@ class Engine:
             self._cancel_round()
         last = self.cars.get_last_command()
         # at Trabalho the charge is sent once per episode even if a charge was verified before (e.g. at Casa)
-        if work or replugged or self._needs_command(decision.mode, car, last, now):
+        if work or replugged or self._needs_command(decision.mode, car, last, now, decision.limit is not None):
             if work:  # stored first: a failure after the send must not lead to a second work charge
                 self.cars.set_work_episode(WorkEpisode(charge_sent_at=now))
             self._start_round(decision, last, work=work)
@@ -423,9 +425,19 @@ class Engine:
         """A command is in flight (sent, not yet verified or given up). Read without the lock: advisory only."""
         return self._round is not None
 
-    def _needs_command(self, mode: Mode, car: CarSnapshot, last: LastCommand | None, now: datetime) -> bool:
+    def _needs_command(
+        self, mode: Mode, car: CarSnapshot, last: LastCommand | None, now: datetime, limit: bool = False
+    ) -> bool:
         if last is None or last.mode != mode or not last.verified:
             return True
+        if mode == "defer" and limit:
+            # at the programmed hour the car starts on its own whatever the SoC (seen 01/01/2027: a 1 min
+            # charge at 89 %), so the hour is moved away before it comes
+            if car.charging or last.program_hour is None:
+                return True
+            local = now.astimezone(TZ)
+            due_min = (last.program_hour[0] * 60 + last.program_hour[1] - local.hour * 60 - local.minute) % 1440
+            return due_min <= LIMIT_REPROGRAM_AHEAD_MIN
         if mode == "defer":
             # a stale program hour (tariff/offset edited, or the next vazio start moved) would let the car
             # start on its own at the wrong time
@@ -467,7 +479,11 @@ class Engine:
     def _attempt(self, r: _Round) -> None:
         r.attempts += 1
         r.sent_at = self._clock()
-        r.program_hour = self._program_hour(r.sent_at)
+        if r.limit is not None:  # an hour that has just passed: the car must not start while above the limit
+            past = (r.sent_at - timedelta(hours=1)).astimezone(TZ)
+            r.program_hour = past.hour, past.minute
+        else:
+            r.program_hour = self._program_hour(r.sent_at)
         try:
             ok = self.gateway.set_charge_mode(r.mode, r.program_hour)
         except Exception:

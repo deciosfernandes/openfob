@@ -229,7 +229,7 @@ def test_manual_charge_then_limit():
     clock.now = thu(20)
     gw.snap = dataclasses.replace(gw.snap, soc=80.0)
     engine.tick()
-    assert charge_calls(gw)[-1] == ("set_charge_mode", "defer", (0, 10))
+    assert charge_calls(gw)[-1] == ("set_charge_mode", "defer", (19, 0))
     assert CAR.get_override() is None
     engine.verify_now()
     assert CAR.get_last_command().verified is True
@@ -471,6 +471,23 @@ def test_verified_defer_resent_when_program_hour_changes():
     assert CAR.get_last_command().program_hour == (0, 25)
 
 
+def test_limit_defer_moves_the_program_hour_before_the_car_starts_on_its_own():
+    # 01/01/2027: left plugged in at 89 % (limit 80 %), the car started at its programmed 00h20 and was stopped
+    engine, gw, _, _, clock = make(car=snap(plugged=True, charging=False, soc=89.0), apply_effect=True)
+    CAR.set_last_command(
+        store.LastCommand(mode="defer", at=thu(4), verified=True, attempts=1, program_hour=(0, 10))
+    )
+    engine.tick()
+    assert charge_calls(gw) == []  # 19h00: the programmed 00h10 is far away
+    clock.now = thu(22, 15)
+    engine.tick()
+    assert charge_calls(gw) == [("set_charge_mode", "defer", (21, 15))]  # an hour that has just passed
+    engine.verify_now()
+    clock.now = thu(23, 30)
+    engine.tick()
+    assert len(charge_calls(gw)) == 1  # 21h15 comes again only tomorrow
+
+
 def test_defer_without_stored_program_hour_is_resent():
     engine, gw, *_ = make(car=snap(plugged=True, charging=False, soc=50.0))
     CAR.set_last_command(store.LastCommand(mode="defer", at=thu(18), verified=True, attempts=1))
@@ -696,7 +713,7 @@ def test_limit_defer_outside_home_sent_and_verified():
         car = at_place(latlon, plugged=True, charging=True, charge_status="InProgress", soc=95.0)
         engine, gw, notifier, *_ = make(car=car)
         engine.on_status(gw.snap)
-        assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (0, 10))]
+        assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (18, 0))]
         # car stops charging: verification succeeds
         gw.snap = dataclasses.replace(gw.snap, charging=False, charge_status="Stopped")
         engine.verify_now()
@@ -704,7 +721,7 @@ def test_limit_defer_outside_home_sent_and_verified():
         assert "Limite de 80 % atingido → diferido ligado" in messages("action")
         # subsequent tick with car stopped does not send another defer
         engine.tick()
-        assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (0, 10))]
+        assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (18, 0))]
 
 
 def test_limit_defer_at_work_not_cancelled_by_not_home_guard_and_alerts_on_failure():
@@ -778,7 +795,7 @@ def test_limit_defer_enforced_when_automation_disabled():
     CAR.save_car_config(CarConfig(vin="FAKEVIN", automation_enabled=False))
     engine, gw, *_ = make(car=at_place(WORK, plugged=True, charging=True, charge_status="InProgress", soc=85.0))
     engine.on_status(gw.snap)
-    assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (0, 10))]
+    assert [c for c in charge_calls(gw) if c[1] == "defer"] == [("set_charge_mode", "defer", (18, 0))]
 
 
 def test_no_command_without_home_place_or_position():
