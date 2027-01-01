@@ -241,6 +241,36 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "auth.wrong_password": {"pt": "Palavra-passe incorreta", "en": "Incorrect password"},
     "auth.wrong_current_password": {"pt": "Palavra-passe atual incorreta", "en": "Current password is incorrect"},
     "auth.invalid_session": {"pt": "Sessão inválida, inicie sessão", "en": "Invalid session, please sign in"},
+    "auth.password_too_long": {
+        "pt": "A palavra-passe não pode ter mais de {n} caracteres",
+        "en": "The password cannot have more than {n} characters",
+    },
+    # python -m psacc.reset_password
+    "reset.prompt_new": {"pt": "Nova palavra-passe: ", "en": "New password: "},
+    "reset.prompt_repeat": {"pt": "Repita a nova palavra-passe: ", "en": "Repeat the new password: "},
+    "reset.mismatch": {
+        "pt": "As palavras-passe não coincidem. Nada foi alterado.",
+        "en": "The passwords do not match. Nothing was changed.",
+    },
+    "reset.cancelled": {"pt": "Cancelado. Nada foi alterado.", "en": "Cancelled. Nothing was changed."},
+    "reset.no_database": {
+        "pt": "Base de dados não encontrada em {path}. Nada foi alterado.",
+        "en": "No database found at {path}. Nothing was changed.",
+    },
+    "reset.as_root": {
+        "pt": "Não execute este comando como root. Use: "
+        "docker compose exec -u psacc psacc python -m psacc.reset_password",
+        "en": "Do not run this command as root. Use: "
+        "docker compose exec -u psacc psacc python -m psacc.reset_password",
+    },
+    "reset.done": {
+        "pt": "Palavra-passe alterada. Todas as sessões foram terminadas.",
+        "en": "Password changed. Every session was signed out.",
+    },
+    "activity.password_reset": {
+        "pt": "Palavra-passe reposta pela linha de comandos",
+        "en": "Password reset from the command line",
+    },
     # PSA account setup and settings
     "setup.unknown_app": {"pt": "Aplicação desconhecida", "en": "Unknown app"},
     "setup.no_login": {
