@@ -125,6 +125,18 @@ Open `http://<server>:3208` (host port set in `docker-compose.yml`; the containe
 5. **Settings → Places**: create Home (and Work) — "use the car's current position" is the quickest way.
 6. **Settings → Notifications** (optional): paste the Discord webhook, use "Send test" and pick the types.
 
+### Forgot the password
+
+There is no reset from the browser: the proof that you own the app is shell access to the server. Run
+
+```bash
+docker compose exec -u psacc psacc python -m psacc.reset_password
+```
+
+(without Compose: `docker exec -it -u psacc <container> python -m psacc.reset_password`). It asks for the new
+password twice and needs no restart. Nothing else changes (PSA account, history and settings are kept) and every
+browser is signed out.
+
 ### Data and backups
 
 Everything lives in `./data` (mounted at `/data` in the container): database, configuration, the PSA session

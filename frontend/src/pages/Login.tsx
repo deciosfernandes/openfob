@@ -128,6 +128,11 @@ export default function Login() {
             <Button type="submit" variant="contained" size="large" fullWidth loading={busy} disabled={!password || tooShort} sx={{ mt: 3 }}>
               {first ? t('login.setSubmit') : t('login.title')}
             </Button>
+            {!first && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
+                {t('login.forgot')}
+              </Typography>
+            )}
           </Box>
         </CardContent>
       </Card>

@@ -8,6 +8,11 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Forgot the app password? Set a new one from the server with one command (see "Forgot the password" in the
+  README). Every browser is signed out.
+
 ### Fixed
 
 - Image build: the frontend is built once, on the builder's own platform, instead of once per target

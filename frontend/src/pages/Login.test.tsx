@@ -44,6 +44,11 @@ describe('Login', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Palavra-passe incorreta')
   })
+
+  it('points to the password reset when a password is already set', async () => {
+    setup()
+    expect(await screen.findByText(/Esqueceu-se da palavra-passe\?/)).toBeTruthy()
+  })
 })
 
 describe('Login first run', () => {
@@ -81,6 +86,12 @@ describe('Login first run', () => {
       const call = fetchMock.mock.calls.find(([p]) => p === '/api/auth/setup') as unknown as [string, RequestInit] | undefined
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({ password: 'segredo123', language: 'en' })
     })
+  })
+
+  it('does not mention a forgotten password on the first run', async () => {
+    setupFirstRun()
+    await screen.findByRole('heading', { name: 'Defina uma palavra-passe' })
+    expect(screen.queryByText(/Esqueceu-se da palavra-passe\?/)).toBeNull()
   })
 
   it('sends pt by default', async () => {
