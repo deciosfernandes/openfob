@@ -1,7 +1,8 @@
 services:
   psacc:
+    # `docker compose pull` gets the published image; `docker compose up -d --build` builds this checkout instead.
     build: .
-    image: psacc
+    image: deciosfernandes/openfob:latest
     restart: unless-stopped
     ports:
       - "3208:5000"

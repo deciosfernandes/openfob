@@ -54,6 +54,7 @@ Docker (repo root):
 docker build -t psacc .
 docker run -p 5000:5000 -v ./data:/data psacc      # GET /api/health -> {"ok": true, "fake": false}
 docker compose up -d --build                        # compose publishes host port 3208 -> container 5000
+docker compose pull && docker compose up -d         # published image deciosfernandes/openfob (amd64, arm64)
 ```
 
 Env: `PSACC_DATA_DIR` (default `./data`), `PSACC_STATIC_DIR` (built SPA, set in the image), `PSACC_FAKE=1`

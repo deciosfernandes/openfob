@@ -82,12 +82,31 @@ The built-in "EDA tri-horário semanal" preset ships with the EDA 2026 BTN tri-h
 
 ## Installation (Docker)
 
-Requirements: Docker with Docker Compose.
+Requirements: Docker with Docker Compose. The image is published on Docker Hub as
+[`deciosfernandes/openfob`](https://hub.docker.com/r/deciosfernandes/openfob) for `linux/amd64` and `linux/arm64`.
 
 ```bash
-git clone https://github.com/deciosfernandes/psa_electric_car_monitor_controller.git
-cd psa_electric_car_monitor_controller
-docker compose up -d --build
+git clone https://github.com/deciosfernandes/openfob.git
+cd openfob
+docker compose pull && docker compose up -d
+```
+
+To build the image from the checkout instead of pulling it (needed on other architectures, or to run your own
+changes), use `docker compose up -d --build`.
+
+Without cloning, a `docker-compose.yml` with this content is enough:
+
+```yaml
+services:
+  openfob:
+    image: deciosfernandes/openfob:latest
+    restart: unless-stopped
+    ports:
+      - "3208:5000"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Atlantic/Azores
 ```
 
 Open `http://<server>:3208` (host port set in `docker-compose.yml`; the container listens on 5000).
@@ -119,7 +138,7 @@ debug logs can print the login request URL.
 ```bash
 cp -r data data-backup   # recommended: new versions may migrate the database on start
 git pull
-docker compose up -d --build
+docker compose pull && docker compose up -d   # or: docker compose up -d --build
 ```
 
 Data in `./data` is kept and migrated automatically (for example, history recorded before multi-car support is
