@@ -10,11 +10,7 @@ import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
-import FormControl from '@mui/material/FormControl'
 import FormControlLabel from '@mui/material/FormControlLabel'
-import FormLabel from '@mui/material/FormLabel'
-import Radio from '@mui/material/Radio'
-import RadioGroup from '@mui/material/RadioGroup'
 import Stack from '@mui/material/Stack'
 import Switch from '@mui/material/Switch'
 import Tab from '@mui/material/Tab'
@@ -24,11 +20,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState, type FormEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { apiGet, apiSend } from '../api'
+import { Choice, RegionFields } from '../components/LocaleFields'
 import { SetupWizard } from '../components/SetupWizard'
 import { LogViewer } from '../components/LogViewer'
 import { Hint, PageHeader, Section } from '../components/ui'
-import { useLocale, useT, type Currency, type DateFormat, type Language, type Locale, type MessageKey, type TFunction, type Units } from '../i18n'
-import { azoresDay } from '../lib/period'
+import { useLocale, useT, type Language, type Locale, type MessageKey, type TFunction } from '../i18n'
 
 interface NotificationType {
   key: string
@@ -366,34 +362,6 @@ function PasswordCard() {
   )
 }
 
-const DATE_FORMATS: DateFormat[] = ['dmy', 'ymd', 'mdy']
-const CURRENCIES: { value: Currency; symbol: string }[] = [
-  { value: 'EUR', symbol: '€' },
-  { value: 'GBP', symbol: '£' },
-  { value: 'USD', symbol: '$' },
-]
-
-/** Today's Azores date in a given order (the example next to each date format). */
-function dateExample(order: DateFormat): string {
-  const [y, m, d] = azoresDay(new Date()).split('-')
-  return order === 'ymd' ? `${y}-${m}-${d}` : order === 'mdy' ? `${m}/${d}/${y}` : `${d}/${m}/${y}`
-}
-
-function Choice<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: { value: T; label: string }[] }) {
-  return (
-    <FormControl component="fieldset" sx={{ minWidth: 0 }}>
-      <FormLabel component="legend" sx={{ typography: 'subtitle2', mb: 0.5 }}>
-        {label}
-      </FormLabel>
-      <RadioGroup value={value} onChange={(e) => onChange(e.target.value as T)}>
-        {options.map((o) => (
-          <FormControlLabel key={o.value} value={o.value} control={<Radio size="small" />} label={o.label} />
-        ))}
-      </RadioGroup>
-    </FormControl>
-  )
-}
-
 /** Language, date order, units and currency symbol; saving switches the whole UI at once (shared queries). */
 function LocaleCard({ saved }: { saved: Settings }) {
   const t = useT()
@@ -402,9 +370,9 @@ function LocaleCard({ saved }: { saved: Settings }) {
   const initial = saved.locale ?? active
   const [draft, setDraft] = useState<Locale>(initial)
   const [justSaved, setJustSaved] = useState(false)
-  const set = <K extends keyof Locale>(k: K, v: Locale[K]) => {
+  const set = (patch: Partial<Locale>) => {
     setJustSaved(false)
-    setDraft((d) => ({ ...d, [k]: v }))
+    setDraft((d) => ({ ...d, ...patch }))
   }
   const changed = (Object.keys(draft) as (keyof Locale)[]).some((k) => draft[k] !== initial[k])
   const save = useMutation({
@@ -429,36 +397,13 @@ function LocaleCard({ saved }: { saved: Settings }) {
           <Choice<Language>
             label={t('locale.language')}
             value={draft.language}
-            onChange={(v) => set('language', v)}
+            onChange={(v) => set({ language: v })}
             options={[
               { value: 'pt', label: 'Português' },
               { value: 'en', label: 'English' },
             ]}
           />
-          <Choice<DateFormat>
-            label={t('locale.dateFormat')}
-            value={draft.date_format}
-            onChange={(v) => set('date_format', v)}
-            options={DATE_FORMATS.map((f) => ({ value: f, label: `${t(`locale.pattern.${f}`)} — ${dateExample(f)}` }))}
-          />
-          <Choice<Units>
-            label={t('locale.units')}
-            value={draft.units}
-            onChange={(v) => set('units', v)}
-            options={[
-              { value: 'metric', label: t('locale.units.metric') },
-              { value: 'imperial', label: t('locale.units.imperial') },
-            ]}
-          />
-          <Box sx={{ minWidth: 0 }}>
-            <Choice<Currency>
-              label={t('locale.currency')}
-              value={draft.currency}
-              onChange={(v) => set('currency', v)}
-              options={CURRENCIES.map((c) => ({ value: c.value, label: `${c.symbol} ${c.value}` }))}
-            />
-            <Hint sx={{ mt: 0.5 }}>{t('locale.currency.hint')}</Hint>
-          </Box>
+          <RegionFields value={draft} onChange={set} />
         </Box>
         <Err message={save.isError ? errorText(save.error, t) : null} />
         <Button variant="contained" type="submit" disabled={!changed} loading={save.isPending} sx={{ mt: 2, width: { xs: '100%', sm: 'auto' } }}>

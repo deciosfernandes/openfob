@@ -115,6 +115,13 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
 (rotating, 2 MB × 5, INFO, each line timestamped; stdout lines are not); never enable DEBUG logging in production:
 HTTP-library debug logs can print the login request URL.
 
+Community files: `CONTRIBUTING.md` (setup, conventions, commit/changelog/PR rules: keep it in step with this file),
+`SECURITY.md` (private vulnerability reporting, latest release only), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1),
+`.github/ISSUE_TEMPLATE/` (forms `bug_report`, `feature_request`, `car_compatibility`; blank issues off),
+`.github/PULL_REQUEST_TEMPLATE.md` (checklist + Mobile/Tablet/Desktop screenshots table), `.github/CODEOWNERS` and
+`.github/dependabot.yml` (weekly, minor+patch grouped per ecosystem, `chore(deps)` commits; a merged Dependabot PR that
+changes what the image runs still needs a CHANGELOG line and a release).
+
 ## Architecture (backend/psacc)
 
 - `psa/`: PSA protocol layer. All PSA I/O (token endpoints, REST, MQTT connect/publish, session file writes) runs on
@@ -237,7 +244,11 @@ not set up; Sidebar with the car card: name, SoC, range, data age, MQTT, wake-up
 (widget catalogue, default sizes, `layoutFor`): "Personalizar" opens edit mode to drag, resize, remove and add
 widgets; the layout of the screen size being edited is saved on the server, a size never arranged is derived from the
 desktop one; Automacao and Definicoes with tabs kept in
-`?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones), `components/`
+`?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones; Welcome: first-run wizard at
+`/bem-vindo`, outside the Shell, reached after the first-run password setup on Login and from the Shell's "account not
+set up" banner: MUI Stepper over region (`components/LocaleFields.tsx`, shared with Definicoes; partial `PUT
+/api/settings {locale}`), PSA account (`SetupWizard`; "Continue" once `/api/setup/state` says connected with OTP ready),
+Home (`POST /api/places/from-car`) and a summary; steps are skippable, nothing records that it was finished), `components/`
 (`ui.tsx` shared primitives: PageHeader, Section, StatCard, CardGrid, Segmented, ConfirmButton, Hint; TariffEditor,
 SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers), `format.ts`
 (pt-PT formatting). MiniMap uses plain leaflet on purpose: react-leaflet is not used because its Hippocratic License

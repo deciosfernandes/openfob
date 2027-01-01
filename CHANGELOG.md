@@ -12,6 +12,9 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 
 - Forgot the app password? Set a new one from the server with one command (see "Forgot the password" in the
   README). Every browser is signed out.
+- Guided first-run setup: after you set the app password, a wizard walks you through region (date format, units,
+  currency), the PSA account and creating Home from the car's position, and ends with what is left to check. The
+  account and Home steps can be skipped; while the PSA account is not set up, a banner reopens the wizard.
 
 ### Fixed
 

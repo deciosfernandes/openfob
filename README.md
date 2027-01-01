@@ -115,15 +115,21 @@ Open `http://<server>:3208` (host port set in `docker-compose.yml`; the containe
 
 ### First run
 
-1. Choose the language and set the app password.
-2. **Settings → PSA account**: pick the app (MyPeugeot, MyCitroën, …), country and account credentials. If the
-   automatic login fails, the app shows a link to finish the login manually, with step-by-step instructions:
-   paste the `mymap://…` address the PSA page redirects to (or just its code). If it says the PSA login page
-   rejected the email or password, go back and check them.
-3. Request the SMS code and enter it together with your mobile app PIN. Every car of the account is added.
-4. **Automation**: check the offset (10 min), battery limit (80 %) and tariff hours; check the prices and VAT.
-5. **Settings → Places**: create Home (and Work) — "use the car's current position" is the quickest way.
-6. **Settings → Notifications** (optional): paste the Discord webhook, use "Send test" and pick the types.
+Open the app: after you choose the language and set the app password, a guided setup takes you through the rest.
+The PSA account and Home steps can be skipped and done later in Settings.
+
+1. **Region**: date format, units and currency symbol.
+2. **PSA account**: pick the app (MyPeugeot, MyCitroën, …), country and account credentials, then request the SMS
+   code and enter it together with your mobile app PIN. Every car of the account is added. If the automatic login
+   fails, the app shows a link to finish the login manually, with step-by-step instructions: paste the `mymap://…`
+   address the PSA page redirects to (or just its code). If it says the PSA login page rejected the email or
+   password, go back and check them.
+3. **Home**: with the car parked at home, create the Home place from its current position. Tariff automation only
+   acts at Home. Work and other places are added in **Settings → Places**.
+4. The last step links to what is left: **Automation** (offset, battery limit of 80 %, tariff hours, prices and
+   VAT) and **Settings → Notifications** (optional: paste the Discord webhook, use "Send test", pick the types).
+
+Closed the tab half-way? While the PSA account is not set up, a banner in the app reopens the guided setup.
 
 ### Forgot the password
 
@@ -201,6 +207,15 @@ npm run build
 Translations live in `frontend/src/i18n` (interface) and `backend/psacc/i18n.py` (server messages); both
 languages must have the same keys. Architecture and developer commands are in [`CLAUDE.md`](CLAUDE.md); the
 original design is in [`docs/superpowers/specs/`](docs/superpowers/specs/).
+
+## Contributing
+
+Bug reports, feature ideas and, above all, reports of how other cars, brands and countries behave are welcome:
+use the [issue forms](https://github.com/deciosfernandes/openfob/issues/new/choose). You need no car and no PSA
+account to work on the code: demo mode (`PSACC_FAKE=1`) simulates two cars and the tests never touch the network.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Never post a VIN, token, position or anything from the `data` folder.
+Security problems are reported privately: see [SECURITY.md](SECURITY.md).
 
 ## Credits and license
 

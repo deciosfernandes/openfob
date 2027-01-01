@@ -91,4 +91,22 @@ describe('Shell PSA banner', () => {
     await screen.findByText('page')
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  const href = async (name: string) => (await screen.findByRole('link', { name })).getAttribute('href')
+
+  it('sends an account that was never set up to the first-run wizard', async () => {
+    setup({ psa_state: 'login_required' })
+    expect(await href('Abrir a configuração guiada')).toBe('/bem-vindo')
+    expect(screen.queryByRole('link', { name: 'Configurar em Definições' })).toBeNull()
+  })
+
+  it('keeps sending a new SMS/PIN validation to Definições', async () => {
+    setup({ psa_state: 'otp_required', car: { soc: 50 } })
+    expect(await href('Configurar em Definições')).toBe('/definicoes')
+  })
+
+  it('keeps sending an expired session to Definições', async () => {
+    setup({ psa_state: 'login_required', car: { soc: 50 } })
+    expect(await href('Configurar em Definições')).toBe('/definicoes')
+  })
 })
