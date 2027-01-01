@@ -152,7 +152,7 @@ changes what the image runs still needs a CHANGELOG line and a release).
   lenient — a wrong-typed leaf becomes `None` instead of rejecting the whole status (the real API differs from the
   spec, e.g. `charging.schedule` arrives as a list). Downstream code must treat `None` as unknown, never as
   unplugged/not charging. `commands.py`: pure builders of the MQTT command messages (a new correlation id per send);
-  `mqtt.py`: `MqttLink`, a thin paho-mqtt 1.x wrapper whose callbacks only enqueue to the account. `Account` also
+  `mqtt.py`: `MqttLink`, a thin paho-mqtt wrapper (2.x, still on the version 1 callback API) whose callbacks only enqueue to the account. `Account` also
   holds the health: the `psa_auth`/OTP alerts (once per episode; the state last alerted, `Account.auth_episode`, is
   carried by the runtime via `app.state.psa_auth_episode` into the account built after a setup step, so a rebuild
   neither repeats the alert nor loses the "restored" message; `otp_required` with no OTP state ever activated alerts

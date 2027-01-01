@@ -203,6 +203,8 @@ def init_db(url: str | None = None) -> None:
     kwargs = {"connect_args": {"check_same_thread": False}}
     if url in ("sqlite://", "sqlite:///:memory:"):
         kwargs["poolclass"] = StaticPool
+    if _engine is not None:
+        _engine.dispose()  # closes the previous database's connections (a dropped open one warns on Python 3.13+)
     _engine = create_engine(url, **kwargs)
     SQLModel.metadata.create_all(_engine)
     _add_activity_source(_engine)
