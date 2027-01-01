@@ -61,7 +61,9 @@ docker compose pull && docker compose up -d         # published image deciosfern
 
 Every change that lands on `main` and alters what the image runs (backend or frontend code, dependencies,
 `Dockerfile`, `docker-entrypoint.sh`) ends with a release: version bump, Docker image, git tag, GitHub release.
-Docs-only and CI-only changes do not. Group the commits of one piece of work into one release. Pushing the
+Docs-only and CI-only changes do not. Every change a user or operator would notice gets a line under
+`[Unreleased]` in `CHANGELOG.md` (Keep a Changelog sections: Added, Changed, Fixed, Security, Removed; English;
+written for the user, not a commit list) in the same commit as the change. Group the commits of one piece of work into one release. Pushing the
 image and publishing the release are outward-facing: do them when the user asked for the change to be shipped,
 otherwise finish the work and ask.
 
@@ -72,7 +74,8 @@ existing install, e.g. a manual step on update). The same number goes in `backen
 Steps, in this order, from a clean tree on `main` with tests, lint and build passing:
 
 ```bash
-# 1. bump the three version fields, commit (`chore(release): X.Y.Z`), push, wait for the `test` workflow
+# 1. bump the three version fields, move the `[Unreleased]` entries of CHANGELOG.md under `[X.Y.Z] - YYYY-MM-DD`
+#    (and update its compare links), commit (`chore(release): X.Y.Z`), push, wait for the `test` workflow
 # 2. tag that commit and publish the release: this is what builds and pushes the image
 git tag vX.Y.Z && git push origin vX.Y.Z
 gh release create vX.Y.Z --verify-tag --title "OpenFob X.Y.Z" --notes-file notes.md
