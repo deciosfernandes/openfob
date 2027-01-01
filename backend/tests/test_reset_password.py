@@ -128,9 +128,12 @@ def test_messages_never_contain_the_password(logged, capsys):
     assert t("reset.done") in out.out
 
 
-def test_importing_the_store_first_logs_no_locale_warning():
+def test_importing_the_store_first_logs_no_locale_warning(tmp_path):
     """The command imports the store before anything else: texts built while it is half imported use the defaults."""
-    done = subprocess.run([sys.executable, "-c", "import psacc.store"], capture_output=True, text=True, timeout=60)
+    env = {**os.environ, "PSACC_DATA_DIR": str(tmp_path)}  # settings creates the data dir on import
+    done = subprocess.run(
+        [sys.executable, "-c", "import psacc.store"], capture_output=True, text=True, timeout=60, env=env
+    )
     assert done.returncode == 0
     assert "could not read the locale" not in done.stdout + done.stderr
 

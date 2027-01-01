@@ -48,8 +48,9 @@ def main(ask: Callable[[str], str] = getpass.getpass) -> int:
         return _refuse(t("auth.password_too_long", n=MAX_PASSWORD_LEN))
     if new != repeat:
         return _refuse(t("reset.mismatch"))
+    hashed = hash_password(new)  # slow on purpose: before the read, so a setting saved meanwhile is not overwritten
     cfg = store.get_config()
-    cfg.password_hash = hash_password(new)
+    cfg.password_hash = hashed
     cfg.session_epoch += 1  # signs out every browser
     store.save_config(cfg)
     store.log_activity("action", t("activity.password_reset"))
