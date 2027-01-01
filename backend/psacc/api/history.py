@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import i18n
 from ..store import CarStore
@@ -14,7 +14,16 @@ _CAR = Depends(require_car)  # every history endpoint is about the selected car
 
 
 class Price(BaseModel):
-    eur_kwh: float | None = Field(ge=0, le=10)  # null clears the override
+    """Exactly one of the two: a price per kWh, or the total paid for the charge. null clears both."""
+
+    eur_kwh: float | None = Field(None, ge=0, le=10)
+    total_eur: float | None = Field(None, ge=0, le=100_000)
+
+    @model_validator(mode="after")
+    def _one_of(self) -> "Price":
+        if len(self.model_fields_set) != 1:
+            raise ValueError("eur_kwh or total_eur")
+        return self
 
 
 def _month(dt: datetime) -> str:
@@ -96,7 +105,7 @@ def charge_samples(session_id: int, cars: CarStore = _CAR) -> list:
 
 @router.put("/charges/{session_id}/price")
 def set_price(session_id: int, body: Price, cars: CarStore = _CAR) -> dict:
-    c = cars.set_session_price(session_id, body.eur_kwh)
+    c = cars.set_session_price(session_id, body.eur_kwh, body.total_eur)
     if c is None:
         raise HTTPException(status_code=404, detail=i18n.t("history.charge_not_found"))
     return to_json(c)
@@ -141,8 +150,9 @@ def consumption(start: date | None = None, end: date | None = None, cars: CarSto
     known = [t for t in trips if t.kwh is not None]
     km_all = sum(t.km for t in trips)
     km, kwh = sum(t.km for t in known), sum(t.kwh for t in known)
-    charges = [c for c in cars.charge_sessions_between(lo, hi) if c.kwh is not None]
-    cost = sum(c.cost_eur or 0.0 for c in charges)
+    sessions = cars.charge_sessions_between(lo, hi)
+    charges = [c for c in sessions if c.kwh is not None]
+    cost = sum(c.cost_eur or 0.0 for c in sessions)  # a total paid counts even before the energy is known
 
     daily = (end - start).days < 62
     key = (lambda d: d.isoformat()) if daily else (lambda d: d.strftime("%Y-%m"))
@@ -159,9 +169,9 @@ def consumption(start: date | None = None, end: date | None = None, cars: CarSto
             acc[2] += t.kwh
     # Charging per bucket, by the Azores day the session started: kWh per place kind and cost.
     charged: dict[str, dict[str, float]] = {k: {"home": 0.0, "work": 0.0, "other": 0.0, "cost": 0.0} for k in buckets}
-    for c in charges:
+    for c in sessions:
         acc = charged[key(c.started_at.replace(tzinfo=c.started_at.tzinfo or UTC).astimezone(TZ).date())]
-        if c.place_kind in ("home", "work", "other"):
+        if c.kwh is not None and c.place_kind in ("home", "work", "other"):
             acc[c.place_kind] += c.kwh
         acc["cost"] += c.cost_eur or 0.0
     return {

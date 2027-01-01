@@ -30,3 +30,23 @@ describe('pillState', () => {
     expect(pillState(status(), [...act('action', 'control'), ...act('error')])?.label).toBe('Erro de automação'))
   it('no car', () => expect(pillState(status({ car: null }), [])).toBeNull())
 })
+
+describe('pillState: the remaining cases', () => {
+  it('works before the activity has loaded', () => {
+    expect(pillState(status({}, { plugged: false }), undefined)).toEqual({ label: 'Desligado da tomada', tone: 'neutral' })
+  })
+  it('a deferred car under a manual charge is not shown as deferred', () => {
+    const override = { started_at: '2026-11-12T00:00:00-01:00', reason: 'manual' }
+    expect(pillState(status({ last_command: deferred, override }), [])).toEqual({ label: 'Ligado · sem carregar', tone: 'neutral' })
+  })
+  it('a car last told to charge is plugged and idle, not deferred', () => {
+    expect(pillState(status({ last_command: { ...deferred, mode: 'charge' } }), [])).toEqual({ label: 'Ligado · sem carregar', tone: 'neutral' })
+  })
+  it('names the tariff period while charging', () => {
+    expect(pillState(status({ period: 'ponta' }, { charging: true }), [])?.label).toBe('A carregar · ponta')
+  })
+  it('uses the translator it is given', () => {
+    const t = (key: string, params?: Record<string, unknown>) => `${key}${params ? `(${String(params.period)})` : ''}`
+    expect(pillState(status({}, { charging: true }), [], t as never)).toEqual({ label: 'pill.charging(period.vazio)', tone: 'ok' })
+  })
+})

@@ -18,6 +18,11 @@ export const pt = {
 
   'charges.title': 'Cargas',
   'charges.priceAria': 'Preço ({symbol}/kWh)',
+  'charges.totalAria': 'Total pago ({symbol})',
+  'charges.priceMode': 'Como indicar o preço',
+  'charges.modeTotal': 'Total pago',
+  'charges.modePerKwh': 'Por kWh',
+  'charges.removePrice': 'Remover preço',
   'charges.saveError': 'Erro ao guardar',
   'charges.setPrice': 'definir preço',
   'charges.changePrice': 'alterar preço',
@@ -137,6 +142,11 @@ export const en: Dict<typeof pt> = {
 
   'charges.title': 'Charges',
   'charges.priceAria': 'Price ({symbol}/kWh)',
+  'charges.totalAria': 'Total paid ({symbol})',
+  'charges.priceMode': 'How to give the price',
+  'charges.modeTotal': 'Total paid',
+  'charges.modePerKwh': 'Per kWh',
+  'charges.removePrice': 'Remove price',
   'charges.saveError': 'Could not save',
   'charges.setPrice': 'set price',
   'charges.changePrice': 'change price',

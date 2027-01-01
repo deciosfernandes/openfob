@@ -33,6 +33,8 @@ def session_cost(
     place_price: float | None = None,
 ) -> float | None:
     """EUR for the session, or None when the price is unknown. ``place_price`` is the place's EUR/kWh (other)."""
+    if session.cost_override_eur is not None:
+        return session.cost_override_eur
     kwh = session.kwh
     if kwh is None and session.soc_end is not None:
         kwh = session_kwh(session.soc_start, session.soc_end, capacity)

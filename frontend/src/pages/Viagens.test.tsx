@@ -61,6 +61,24 @@ describe('Viagens', () => {
     expect(screen.getAllByText('kWh/100 mi').length).toBeGreaterThanOrEqual(1)
   })
 
+  it('shows consumption as distance per kWh when that unit is chosen, and a dash where it has no value', async () => {
+    applyLocale({ ...DEFAULT_LOCALE, consumption: 'efficiency' })
+    setup([trip, { ...trip, id: 2, kwh: 0, kwh_100km: 0 }])
+    expect(await screen.findByText('7,09')).toBeTruthy() // month average: 14.1 kWh/100 km
+    expect(screen.getByText('6,99')).toBeTruthy() // the trip: 14.3 kWh/100 km, unit in the column header
+    expect(screen.getAllByText('km/kWh').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1) // the trip that used no energy
+    expect(screen.queryByText(/∞|Infinity|NaN/)).toBeNull()
+  })
+
+  it('shows Wh/km on the phone cards when that unit is chosen', async () => {
+    applyLocale({ ...DEFAULT_LOCALE, consumption: 'wh_per_unit' })
+    phone()
+    setup([trip])
+    expect(await screen.findByText('143 Wh/km')).toBeTruthy()
+    expect(screen.getByText('141')).toBeTruthy() // month average
+  })
+
   it('shows a dash for unknown energy', async () => {
     setup([{ ...trip, soc_start: null, soc_end: null, kwh: null, kwh_100km: null }])
     expect(await screen.findByText('≈ 14,2 km')).toBeTruthy()

@@ -27,6 +27,8 @@ Language = Literal["pt", "en"]
 DateFormat = Literal["dmy", "ymd", "mdy"]
 Units = Literal["metric", "imperial"]
 Currency = Literal["EUR", "GBP", "USD"]
+# how the interface shows consumption (per 100 km|mi, Wh per km|mi, km|mi per kWh); no server text shows it
+ConsumptionUnit = Literal["per_100", "wh_per_unit", "efficiency"]
 
 LANGUAGES: tuple[str, ...] = ("pt", "en")
 DEFAULT_LANGUAGE = "pt"
@@ -61,7 +63,8 @@ def current_locale() -> Locale:
     try:
         from . import store  # lazy: store imports modules that use this one
 
-        if store.is_open():
+        # no is_open yet: the store is still being imported (its imports build texts), so nothing is open
+        if getattr(store, "is_open", lambda: False)():
             cfg = store.get_config()
             loc = Locale(cfg.language, cfg.date_format, cfg.units, cfg.currency)
     except Exception as exc:  # never let a text fail the caller
@@ -222,6 +225,7 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "field.date_format": {"pt": "Formato de data", "en": "Date format"},
     "field.units": {"pt": "Unidades", "en": "Units"},
     "field.currency": {"pt": "Moeda", "en": "Currency"},
+    "field.consumption": {"pt": "Unidade de consumo", "en": "Consumption unit"},
     "field.since": {"pt": "Data", "en": "Date"},
     "field.vat_pct": {"pt": "IVA", "en": "VAT"},
     # auth
@@ -241,6 +245,38 @@ CATALOGUE: dict[str, dict[str, str]] = {
     "auth.wrong_password": {"pt": "Palavra-passe incorreta", "en": "Incorrect password"},
     "auth.wrong_current_password": {"pt": "Palavra-passe atual incorreta", "en": "Current password is incorrect"},
     "auth.invalid_session": {"pt": "Sessão inválida, inicie sessão", "en": "Invalid session, please sign in"},
+    "auth.password_too_long": {
+        "pt": "A palavra-passe não pode ter mais de {n} caracteres",
+        "en": "The password cannot have more than {n} characters",
+    },
+    # python -m psacc.reset_password
+    "reset.prompt_new": {"pt": "Nova palavra-passe: ", "en": "New password: "},
+    "reset.prompt_repeat": {"pt": "Repita a nova palavra-passe: ", "en": "Repeat the new password: "},
+    "reset.mismatch": {
+        "pt": "As palavras-passe não coincidem. Nada foi alterado.",
+        "en": "The passwords do not match. Nothing was changed.",
+    },
+    "reset.cancelled": {"pt": "Cancelado. Nada foi alterado.", "en": "Cancelled. Nothing was changed."},
+    "reset.no_database": {
+        "pt": "Base de dados não encontrada em {path}. Nada foi alterado.",
+        "en": "No database found at {path}. Nothing was changed.",
+    },
+    "reset.as_root": {
+        "pt": "Não execute este comando como root. Use: "
+        "docker compose exec -u psacc psacc python -m psacc.reset_password",
+        "en": "Do not run this command as root. Use: "
+        "docker compose exec -u psacc psacc python -m psacc.reset_password",
+    },
+    "reset.done": {
+        "pt": "Palavra-passe alterada. Todas as sessões foram terminadas. Se o início de sessão responder "
+        "«demasiadas tentativas», aguarde 5 minutos.",
+        "en": "Password changed. Every session was signed out. If signing in answers "
+        '"too many failed attempts", wait 5 minutes.',
+    },
+    "activity.password_reset": {
+        "pt": "Palavra-passe reposta pela linha de comandos",
+        "en": "Password reset from the command line",
+    },
     # PSA account setup and settings
     "setup.unknown_app": {"pt": "Aplicação desconhecida", "en": "Unknown app"},
     "setup.no_login": {

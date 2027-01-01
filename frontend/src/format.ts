@@ -1,8 +1,9 @@
 // Display formatting in the active locale (i18n/core): language (decimal separator, month/weekday names), date
 // order, units and currency symbol. Times are always 24 h in Atlantic/Azores. Data stays in km/kWh/the stored
-// amount: imperial only converts for display, and money is never converted (only its symbol changes).
+// amount: imperial only converts for display, and money is never converted (only its symbol changes). Consumption
+// arrives as kWh/100 km and is shown in the unit the user chose (kWh/100, Wh per unit, or distance per kWh).
 import { getLocale, translate } from './i18n/core'
-import type { Locale } from './i18n/types'
+import type { ConsumptionUnit, Locale, Units } from './i18n/types'
 
 const TZ = 'Atlantic/Azores'
 export const KM_PER_MILE = 1.609344
@@ -18,6 +19,7 @@ function build(l: Locale) {
     money: new Intl.NumberFormat(tag, { style: 'currency', currency: l.currency, currencyDisplay: 'narrowSymbol' }),
     int: new Intl.NumberFormat(tag, { maximumFractionDigits: 0 }),
     num1: new Intl.NumberFormat(tag, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    num2: new Intl.NumberFormat(tag, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
   }
 }
 
@@ -94,19 +96,47 @@ export const currencySymbol = (): string => f().money.formatToParts(0).find((p) 
 export const distanceUnit = (): string => (imperial() ? 'mi' : 'km')
 /** Speed unit of range gained while charging: "km/h" or "mph". */
 export const speedUnit = (): string => (imperial() ? 'mph' : 'km/h')
-/** "kWh/100 km" or "kWh/100 mi". */
-export const consumptionUnit = (): string => `kWh/100 ${distanceUnit()}`
+/** Unit of a consumption mode for a distance unit: kWh/100 km, Wh/km, km/kWh (mi when imperial). */
+export function consumptionUnitFor(mode: ConsumptionUnit, units: Units): string {
+  const d = units === 'imperial' ? 'mi' : 'km'
+  return mode === 'wh_per_unit' ? `Wh/${d}` : mode === 'efficiency' ? `${d}/kWh` : `kWh/100 ${d}`
+}
+/** Unit consumption is shown in: the user's choice, in the chosen distance unit. */
+export const consumptionUnit = (): string => consumptionUnitFor(getLocale().consumption, getLocale().units)
 /** A km value (distance or km/h) in the display unit, as a number (charts). */
 export const distanceValue = (km: number): number => (imperial() ? km / KM_PER_MILE : km)
-/** A per-100 km value (kWh/100 km, cost/100 km) per 100 display units, as a number (charts). */
+/** A per-100 km value (cost/100 km, kWh/100 km) per 100 display units, as a number (charts). Consumption shown to
+ * the user goes through consumptionValue instead, which follows the chosen consumption unit. */
 export const per100Value = (per100km: number): number => (imperial() ? per100km * KM_PER_MILE : per100km)
 
 /** Whole distance with its unit: 312 km / 194 mi. */
 export const fmtDistance = (km: number): string => `${f().int.format(distanceValue(km))} ${distanceUnit()}`
 /** Range gained per hour while charging: 25 km/h / 16 mph. */
 export const fmtSpeed = (kmh: number): string => `${f().int.format(distanceValue(kmh))} ${speedUnit()}`
-/** Consumption with one decimal and its unit: 15,2 kWh/100 km / 24.5 kWh/100 mi. */
-export const fmtConsumption = (kwh100km: number): string => `${fmtNum(per100Value(kwh100km))} ${consumptionUnit()}`
+/** A stored consumption (kWh/100 km) in the chosen consumption unit, as a number (charts). Distance per kWh has no
+ * value for a consumption that is not positive: null (a gap in a chart, a dash in text), never Infinity. */
+export function consumptionValue(kwh100km: number): number | null {
+  const per100 = per100Value(kwh100km)
+  const mode = getLocale().consumption
+  if (mode === 'wh_per_unit') return per100 * 10
+  if (mode !== 'efficiency') return per100
+  return per100 > 0 ? 100 / per100 : null
+}
+/** A number already in the chosen consumption unit: 15,2 (kWh/100), 152 (Wh per unit), 6,67 (distance per kWh). */
+export function fmtConsumptionNumber(value: number): string {
+  const mode = getLocale().consumption
+  return (mode === 'wh_per_unit' ? f().int : mode === 'efficiency' ? f().num2 : f().num1).format(value)
+}
+/** A stored consumption as the number alone in the chosen unit (the unit goes in a header); "—" when it has none. */
+export function fmtConsumptionValue(kwh100km: number): string {
+  const v = consumptionValue(kwh100km)
+  return v === null ? '—' : fmtConsumptionNumber(v)
+}
+/** Consumption with its unit: 15,2 kWh/100 km / 152 Wh/km / 6,67 km/kWh (mi when imperial); "—" when it has none. */
+export function fmtConsumption(kwh100km: number): string {
+  const v = consumptionValue(kwh100km)
+  return v === null ? '—' : `${fmtConsumptionNumber(v)} ${consumptionUnit()}`
+}
 /** Cost per 100 display units: 2,10 €/100 km / £3.38/100 mi. */
 export const fmtCostPer100 = (per100km: number): string => `${fmtMoney(per100Value(per100km))}/100 ${distanceUnit()}`
 

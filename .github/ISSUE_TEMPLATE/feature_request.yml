@@ -1,0 +1,55 @@
+name: Feature request
+description: Propose a new feature or a change to how OpenFob behaves.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        OpenFob is a small, single-user app kept by one maintainer: a request that describes a concrete problem is
+        much easier to accept than a list of options. Please open the request **before** writing the code, so the
+        approach can be agreed first.
+
+        Support for another electricity tariff or country is welcome here: describe the periods and where the
+        official prices are published.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How it would work for the user. Say which page or setting it touches.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and workarounds
+      description: What you do today instead, or other ways this could be solved.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Charging automation and tariff
+        - Remote control of the car
+        - History (charges, trips, consumption, battery)
+        - Places and position
+        - Notifications
+        - Interface and dashboard
+        - PSA account setup and login
+        - Installation, Docker and updates
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement this myself (read CONTRIBUTING.md first).
+        - label: I can test it on my own car.

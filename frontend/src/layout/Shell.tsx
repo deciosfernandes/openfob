@@ -29,12 +29,14 @@ function NoCarNotice() {
   const expired = data.psa_state === 'login_required' && !!data.car
   const loginNeeded = data.psa_state ? data.psa_state === 'login_required' : !data.psa_connected
   if (!otpOnly && !expired && !(loginNeeded && !data.car)) return null
+  // an account never set up is the only trace of an unfinished first run: this is the way back into the wizard
+  const firstRun = !otpOnly && !expired
   const text = otpOnly ? 'shell.otpRequired' : expired ? 'shell.sessionExpired' : 'shell.noAccount'
   return (
     <Alert severity="info" sx={{ mb: 2 }}>
       {t(text)}{' '}
-      <Link component={RouterLink} to="/definicoes" sx={{ fontWeight: 600 }}>
-        {t('shell.configureInSettings')}
+      <Link component={RouterLink} to={firstRun ? '/bem-vindo' : '/definicoes'} sx={{ fontWeight: 600 }}>
+        {t(firstRun ? 'shell.startSetup' : 'shell.configureInSettings')}
       </Link>
     </Alert>
   )

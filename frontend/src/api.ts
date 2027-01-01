@@ -195,6 +195,7 @@ export interface ChargeSession {
   kwh: number | null
   cost_eur: number | null // null = unknown price
   price_override_eur_kwh: number | null
+  cost_override_eur?: number | null // total paid, entered by hand: wins over every price
   partial: boolean // session seen only in part: kWh and cost are approximate
 }
 

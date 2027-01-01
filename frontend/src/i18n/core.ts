@@ -2,7 +2,7 @@ import { en } from './en'
 import { pt, type MessageKey } from './pt'
 import type { Language, Locale, Msg, Params } from './types'
 
-export const DEFAULT_LOCALE: Locale = { language: 'pt', date_format: 'dmy', units: 'metric', currency: 'EUR' }
+export const DEFAULT_LOCALE: Locale = { language: 'pt', date_format: 'dmy', units: 'metric', currency: 'EUR', consumption: 'per_100' }
 
 const DICTS: Record<Language, Record<MessageKey, Msg>> = { pt, en }
 

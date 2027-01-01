@@ -20,7 +20,7 @@ const charges = [
 ]
 const summary = { kwh: 61.4, cost_eur: 3.51, work_pct: 25, home_pct: 38, avg_home_eur_kwh: 0.15, unpriced: 1, partial: 1 }
 
-function setup() {
+function setup(rows: object[] = charges) {
   const f = vi.fn(async (url: string, init?: RequestInit) => {
     const body = url.startsWith('/api/charges/summary')
       ? summary
@@ -30,7 +30,7 @@ function setup() {
           ? {}
           : init?.method === 'POST'
             ? { updated: 2 }
-          : charges
+          : rows
     return new Response(JSON.stringify(body), { status: 200 })
   })
   vi.stubGlobal('fetch', f)
@@ -68,11 +68,51 @@ describe('Cargas', () => {
     expect(screen.getByText('Há cargas sem preço ou incompletas')).toBeTruthy()
   })
 
-  it('shows the curve on row click and saves a price', async () => {
+  it('lets a price entered by hand be changed, whatever the place', async () => {
+    const byHand = { ...base, id: 4, started_at: now, place_kind: 'unknown', place_name: null, kwh: 10, cost_eur: 7.8 }
+    setup([{ ...byHand, cost_override_eur: 7.8 }, { ...byHand, id: 5, price_override_eur_kwh: 0.78 }, { ...byHand, id: 6 }])
+    expect(await screen.findAllByText('alterar preço')).toHaveLength(2) // not the one priced by the app
+  })
+
+  it('opens the editor on what was entered before and can remove it', async () => {
+    const byHand = { ...base, id: 4, started_at: now, place_kind: 'unknown', place_name: null, kwh: 10, cost_eur: 7.8 }
+    const f = setup([{ ...byHand, price_override_eur_kwh: 0.78 }])
+    fireEvent.click(await screen.findByText('alterar preço'))
+    expect((screen.getByLabelText('Preço (€/kWh)') as HTMLInputElement).value).toBe('0,78')
+    fireEvent.click(screen.getByText('Remover preço'))
+    await waitFor(() => {
+      const put = f.mock.calls.find((c) => c[1]?.method === 'PUT')
+      expect(JSON.parse(put?.[1]?.body as string)).toEqual({ total_eur: null })
+    })
+  })
+
+  it('offers no removal for a charge without a price entered by hand', async () => {
+    setup()
+    await screen.findByText('Lagoa')
+    fireEvent.click(screen.getByText('definir preço'))
+    expect(screen.getByLabelText('Total pago (€)')).toBeTruthy()
+    expect(screen.queryByText('Remover preço')).toBeNull()
+  })
+
+  it('saves the total paid for a charge by default', async () => {
+    const f = setup()
+    await screen.findByText('Lagoa')
+    fireEvent.click(screen.getByText('definir preço'))
+    fireEvent.change(screen.getByLabelText('Total pago (€)'), { target: { value: '7,80' } })
+    fireEvent.click(screen.getByText('Guardar'))
+    await waitFor(() => {
+      const put = f.mock.calls.find((c) => c[1]?.method === 'PUT')
+      expect(put?.[0]).toBe('/api/charges/2/price')
+      expect(JSON.parse(put?.[1]?.body as string)).toEqual({ total_eur: 7.8 })
+    })
+  })
+
+  it('shows the curve on row click and saves a price per kWh', async () => {
     const f = setup()
     fireEvent.click((await screen.findByText('Lagoa')).closest('tr')!)
     expect(await screen.findByText('curva 1')).toBeTruthy()
     fireEvent.click(screen.getByText('definir preço'))
+    fireEvent.click(screen.getByRole('button', { name: 'Por kWh' }))
     fireEvent.change(screen.getByLabelText('Preço (€/kWh)'), { target: { value: '0,25' } })
     fireEvent.click(screen.getByText('Guardar'))
     await waitFor(() => {

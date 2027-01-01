@@ -26,10 +26,11 @@ export default function Login() {
   const [show, setShow] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [firstRun, setFirstRun] = useState(false) // this visit set the password: the guided setup comes next
   const { t, locale, setPreviewLanguage } = useLocale()
 
   if (auth.isPending) return null
-  if (auth.data?.logged_in) return <Navigate to="/" replace />
+  if (auth.data?.logged_in) return <Navigate to={firstRun ? '/bem-vindo' : '/'} replace />
   const first = auth.data ? !auth.data.configured : false
   const tooShort = first && password !== '' && password.length < 8
 
@@ -41,9 +42,10 @@ export default function Login() {
     try {
       await apiSend('POST', first ? '/api/auth/setup' : '/api/auth/login', first ? { password, language: locale.language } : { password })
       if (first) await apiSend('POST', '/api/auth/login', { password })
+      setFirstRun(first)
       await queryClient.invalidateQueries({ queryKey: ['auth'] })
       void queryClient.invalidateQueries({ queryKey: ['status'] })
-      navigate('/', { replace: true })
+      navigate(first ? '/bem-vindo' : '/', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : t('login.failed'))
     } finally {
@@ -128,6 +130,11 @@ export default function Login() {
             <Button type="submit" variant="contained" size="large" fullWidth loading={busy} disabled={!password || tooShort} sx={{ mt: 3 }}>
               {first ? t('login.setSubmit') : t('login.title')}
             </Button>
+            {!first && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
+                {t('login.forgot')}
+              </Typography>
+            )}
           </Box>
         </CardContent>
       </Card>

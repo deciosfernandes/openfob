@@ -23,7 +23,7 @@ import { MonthNav } from '../components/MonthNav'
 import { Pager } from '../components/Pager'
 import { PlaceBadge } from '../components/PlaceBadge'
 import { CardGrid, ConfirmButton, Hint, PageHeader, StatCard } from '../components/ui'
-import { consumptionUnit, distanceUnit, distanceValue, fmtConsumption, fmtDate, fmtDistance, fmtHour, fmtNum, fmtPct, per100Value } from '../format'
+import { consumptionUnit, distanceUnit, distanceValue, fmtConsumption, fmtConsumptionValue, fmtDate, fmtDistance, fmtHour, fmtNum, fmtPct } from '../format'
 import { useT, type TFunction } from '../i18n'
 import { PAGE_SIZE, pageQuery } from '../lib/paging'
 import { azoresDay, azoresMonth, monthLabel, shiftDay, shiftMonth } from '../lib/period'
@@ -113,7 +113,7 @@ function MonthStats({ month, today }: { month: string; today: string }) {
       <StatCard label={t('trips.title')} value={String(d.trips)} note={d.trips > 0 ? t('trips.average', { distance: fmtDistance(d.km / d.trips) }) : undefined} />
       <StatCard label={t('trips.distance')} value={fmtDistance(d.km)} />
       <StatCard label={t('trips.energy')} value={fmtNum(d.kwh)} unit="kWh" />
-      <StatCard label={t('trips.avgConsumption')} value={d.kwh_100km != null ? fmtNum(per100Value(d.kwh_100km)) : '—'} unit={consumptionUnit()} />
+      <StatCard label={t('trips.avgConsumption')} value={d.kwh_100km != null ? fmtConsumptionValue(d.kwh_100km) : '—'} unit={consumptionUnit()} />
     </CardGrid>
   )
 }
@@ -357,7 +357,7 @@ export default function Viagens() {
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>
                           <Battery trip={trip} />
                         </TableCell>
-                        <TableCell align="right">{trip.kwh_100km != null ? fmtNum(per100Value(trip.kwh_100km)) : '—'}</TableCell>
+                        <TableCell align="right">{trip.kwh_100km != null ? fmtConsumptionValue(trip.kwh_100km) : '—'}</TableCell>
                       </TableRow>
                       {open && (
                         <TableRow>

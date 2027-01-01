@@ -1,0 +1,6 @@
+# blank issues stay on for questions: the repository has no Discussions
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/deciosfernandes/openfob/security/advisories/new
+    about: Report it privately, never in a public issue. See SECURITY.md for what to include.

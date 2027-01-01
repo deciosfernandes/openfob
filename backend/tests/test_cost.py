@@ -107,3 +107,16 @@ def test_home_cost_when_samples_show_no_rise_uses_start_period():
         ChargeSample(session_id=1, at=local(2, 0), soc=70, rate_kmh=0),
     ]
     assert session_cost(make(), flat, TARIFF, 46) == pytest.approx(23.0 * 0.10)  # started at vazio
+
+
+def test_total_paid_wins_over_every_price():
+    """A one-off public charger bills an amount: it is the cost, whatever the place, the kWh or another override."""
+    assert session_cost(make("other", cost_override_eur=7.8), SAMPLES, TARIFF, 46, place_price=0.3) == 7.8
+    assert session_cost(make("work", cost_override_eur=7.8), SAMPLES, TARIFF, 46) == 7.8
+    assert session_cost(make("home", cost_override_eur=0.0), SAMPLES, TARIFF, 46) == 0.0
+    assert session_cost(make("other", cost_override_eur=7.8, price_override_eur_kwh=0.5), SAMPLES, TARIFF, 46) == 7.8
+
+
+def test_total_paid_needs_no_energy():
+    unknown = make("unknown", cost_override_eur=7.8, kwh=None, soc_end=None, ended_at=None)
+    assert session_cost(unknown, [], TARIFF, 46) == 7.8

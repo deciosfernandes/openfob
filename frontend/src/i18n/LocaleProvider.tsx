@@ -24,13 +24,13 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   const firstRun = auth.data != null && !auth.data.configured
   const language: Language =
     stored?.language ?? (loggedIn ? undefined : preview) ?? (firstRun ? browserLanguage() : auth.data?.language) ?? DEFAULT_LOCALE.language
-  const { date_format, units, currency } = { ...DEFAULT_LOCALE, ...stored }
+  const { date_format, units, currency, consumption } = { ...DEFAULT_LOCALE, ...stored }
 
   const value = useMemo<LocaleContextValue>(() => {
-    const locale: Locale = { language, date_format, units, currency }
+    const locale: Locale = { language, date_format, units, currency, consumption }
     applyLocale(locale) // before the children render, so plain format helpers already see it
     return { locale, t: (key, params) => translate(key, params), setPreviewLanguage: setPreview }
-  }, [language, date_format, units, currency])
+  }, [language, date_format, units, currency, consumption])
 
   return <LocaleContext value={value}>{children}</LocaleContext>
 }

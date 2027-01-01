@@ -3,6 +3,7 @@ import * as common from './messages/common'
 import * as history from './messages/history'
 import * as settings from './messages/settings'
 import * as shell from './messages/shell'
+import * as welcome from './messages/welcome'
 import type { MessageKey } from './pt'
 import type { Msg } from './types'
 
@@ -13,4 +14,5 @@ export const en: Record<MessageKey, Msg> = {
   ...settings.en,
   ...automation.en,
   ...history.en,
+  ...welcome.en,
 }

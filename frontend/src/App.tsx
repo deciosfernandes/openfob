@@ -9,6 +9,7 @@ import Controlo from './pages/Controlo'
 import Definicoes from './pages/Definicoes'
 import Login from './pages/Login'
 import Painel from './pages/Painel'
+import Welcome from './pages/Welcome'
 
 const Cargas = lazy(() => import('./pages/Cargas'))
 const Consumo = lazy(() => import('./pages/Consumo'))
@@ -24,6 +25,7 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<Login />} />
+            <Route path="/bem-vindo" element={<Welcome />} />
             <Route element={<Shell />}>
               <Route index element={<Painel />} />
               <Route path="automacao" element={<Automacao />} />

@@ -26,6 +26,14 @@ env/
 # Node
 node_modules/
 
+# Coverage and mutation testing (pytest-cov, mutmut, vitest, Stryker)
+coverage.xml
+backend/mutants/
+backend/mutation-survivors.*
+frontend/coverage/
+frontend/reports/
+.stryker-tmp/
+
 # Runtime state and secrets (never commit): data dir at any level, PSA app APKs, extracted certificates,
 # OTP state, legacy config files
 data/

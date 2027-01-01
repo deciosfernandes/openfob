@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { applyLocale, DEFAULT_LOCALE } from '../i18n/core'
 import Consumo from './Consumo'
 
 vi.mock('recharts', async (orig) => ({
@@ -10,6 +11,7 @@ vi.mock('recharts', async (orig) => ({
 
 afterEach(() => {
   cleanup()
+  applyLocale(DEFAULT_LOCALE)
   vi.unstubAllGlobals()
 })
 
@@ -39,6 +41,21 @@ describe('Consumo', () => {
     expect(screen.getByText('Casa 60 % · Trabalho 40 % · Outros 0 %')).toBeTruthy()
     expect(screen.getAllByText('barras')).toHaveLength(2) // distance/consumption and energy charged
     expect(screen.getByText('Energia carregada por período')).toBeTruthy()
+  })
+
+  it('shows the average in the chosen consumption unit, cost per 100 km unchanged', async () => {
+    applyLocale({ ...DEFAULT_LOCALE, consumption: 'efficiency' })
+    setup()
+    expect(await screen.findByText('6,62')).toBeTruthy() // 15.1 kWh/100 km
+    expect(screen.getByText('km/kWh')).toBeTruthy()
+    expect(screen.getByText('Custo por 100 km')).toBeTruthy()
+    expect(screen.getByText('1,50 €')).toBeTruthy()
+    cleanup()
+    applyLocale({ ...DEFAULT_LOCALE, consumption: 'wh_per_unit', units: 'imperial' })
+    setup()
+    expect(await screen.findByText('243')).toBeTruthy() // 15.1 kWh/100 km = 243 Wh/mi
+    expect(screen.getByText('Wh/mi')).toBeTruthy()
+    expect(screen.getByText('2,41 €')).toBeTruthy() // per 100 mi
   })
 
   it('uses singular and plural wording for counts', async () => {

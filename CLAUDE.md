@@ -19,6 +19,10 @@ Backend (from `backend/`, venv at `backend/.venv`; Windows paths shown, use `.ve
 .venv/Scripts/python -m pytest -q
 .venv/Scripts/python -m pytest tests/test_decide.py::test_name -q     # single test
 .venv/Scripts/python -m ruff check psacc tests
+.venv/Scripts/python -m pytest -q --cov                               # coverage (branch); fails under fail_under = 85 in pyproject.toml
+# mutation tests of the pure logic (mutmut needs fork: on Windows run it in a container), from the repo root:
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/backend:/src:ro" python:3.12 bash /src/tests/mutation_docker.sh
+# Linux/macOS, from backend/: pip install -c requirements.lock -e '.[dev,mutation]' && mutmut run && mutmut export-cicd-stats && python tests/mutation_score.py
 PSACC_FAKE=1 .venv/Scripts/python -m uvicorn psacc.main:app --port 8000   # demo mode, fake in-memory car
 ```
 
@@ -46,7 +50,18 @@ npm test            # vitest
 npm run lint        # oxlint
 npm run build       # tsc -b && vite build -> dist/
 npm run dev         # vite; /api proxied to http://127.0.0.1:8000
+npm run coverage    # vitest + v8 coverage -> coverage/; thresholds in vite.config.ts
+npm run mutation    # StrykerJS on src/lib/** and src/format.ts -> reports/mutation/mutation.html; breaks under 95 %
 ```
+
+Coverage and mutation testing: CI (`test.yml`) fails under the coverage thresholds (`[tool.coverage.report]` in
+`backend/pyproject.toml`, `test.coverage.thresholds` in `frontend/vite.config.ts`) and builds the image for amd64 and
+smoke-tests `/api/health` without pushing. `mutation.yml` (weekly + manual) mutates only the pure logic: backend
+`[tool.mutmut]` (decide, tariff, history, places, i18n formatters, auth; gate 95 % in `tests/mutation_score.py`),
+frontend `stryker.config.mjs` (`src/lib/**`, `src/format.ts`; `thresholds.break` 95). A surviving mutant means a
+behaviour no test checks: add a test that fails on it, or leave it if the change is not observable. New tests for
+those modules go in `tests/test_<area>_more.py` / next to the code, and the test file must be listed in
+`pytest_add_cli_args_test_selection` to count.
 
 Docker (repo root):
 
@@ -115,6 +130,13 @@ Image runtime: the entrypoint (root) fixes `/data` ownership, sets it to 0700, `
 (rotating, 2 MB × 5, INFO, each line timestamped; stdout lines are not); never enable DEBUG logging in production:
 HTTP-library debug logs can print the login request URL.
 
+Community files: `CONTRIBUTING.md` (setup, conventions, commit/changelog/PR rules: keep it in step with this file),
+`SECURITY.md` (private vulnerability reporting, latest release only), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1),
+`.github/ISSUE_TEMPLATE/` (forms `bug_report`, `feature_request`, `car_compatibility`; blank issues off),
+`.github/PULL_REQUEST_TEMPLATE.md` (checklist + Mobile/Tablet/Desktop screenshots table), `.github/CODEOWNERS` and
+`.github/dependabot.yml` (weekly, minor+patch grouped per ecosystem, `chore(deps)` commits; a merged Dependabot PR that
+changes what the image runs still needs a CHANGELOG line and a release).
+
 ## Architecture (backend/psacc)
 
 - `psa/`: PSA protocol layer. All PSA I/O (token endpoints, REST, MQTT connect/publish, session file writes) runs on
@@ -181,7 +203,9 @@ HTTP-library debug logs can print the login request URL.
   and the "other" place price in force then, stored on the row); reads never recompute, only a price override edit
   does; changing the capacity later does not rewrite history (like trips), except the explicit
   `POST /api/charges/recalculate {since}` (Cargas button), which re-runs `refresh_session_cost` on ended sessions since
-  that Azores day (overrides kept). IVA applies to tariff prices only, not to "other" place prices or overrides.
+  that Azores day (overrides kept). A session's override is either EUR/kWh (`price_override_eur_kwh`) or the total paid
+  (`cost_override_eur`, which is the cost whatever the kWh and place): `PUT /api/charges/{id}/price` takes exactly one of
+  `{eur_kwh}` / `{total_eur}`, one replaces the other, null clears both. IVA applies to tariff prices only, not to "other" place prices or overrides.
 - `poller.py`: background thread, one per car, doing no PSA I/O itself: it decides when to read or wake the car and
   asks the account through the gateway (tokens and health alerts belong to the account). It reads state (REST + MQTT
   pushes, MQTT handled off the paho thread) and feeds the engine at planned events. It wakes the car only when plugged
@@ -199,11 +223,13 @@ HTTP-library debug logs can print the login request URL.
   `field.*` labels; `pt_detail` is an alias), tariff/place validation errors, activity lines, decision reasons,
   Discord messages and the notification catalogue (`NotificationType.label/description/group` are properties).
   Stored texts (activity, `LastCommand.reason`) keep the language they were written in. Locale settings are global
-  (`AppConfig.language` pt|en, `date_format` dmy|ymd|mdy, `units` metric|imperial, `currency` EUR|GBP|USD; defaults
-  pt/dmy/metric/EUR): helpers `fmt_num/fmt_pct/fmt_kwh/fmt_money/fmt_distance/fmt_date/fmt_time/fmt_duration` (decimal
+  (`AppConfig.language` pt|en, `date_format` dmy|ymd|mdy, `units` metric|imperial, `currency` EUR|GBP|USD, `consumption`
+  per_100|wh_per_unit|efficiency = kWh/100 km, Wh/km, km/kWh, in mi when imperial: display only, converted by the
+  frontend, the API always serves `kwh_100km`, no server text shows consumption; defaults pt/dmy/metric/EUR/per_100;
+  a stored config without a key reads as its default): helpers `fmt_num/fmt_pct/fmt_kwh/fmt_money/fmt_distance/fmt_date/fmt_time/fmt_duration` (decimal
   comma for pt; currency symbol only, never converted; miles for display only). `GET /api/auth/state` adds `language`
   (public), `POST /api/auth/setup` takes optional `language`, `GET/PUT /api/settings` has a partial `locale` object
-  (unknown keys and bad values: 422). Keep pt texts unchanged where tests assert them; add both languages per key.
+  (the five keys above; unknown keys and bad values: 422). Keep pt texts unchanged where tests assert them; add both languages per key.
 - `api/`: FastAPI routers (`auth`, `status`, `automation`, `control`, `setup`, `places`, `history`). `api/__init__`
   builds `app.state.cars` (vin -> `CarRuntime(gateway, engine, poller)`, default first; `app.state.gateway/engine/
   poller` = default car) and resolves the car of a request from the `X-PSACC-VIN` header, else the car selected in
@@ -237,8 +263,15 @@ not set up; Sidebar with the car card: name, SoC, range, data age, MQTT, wake-up
 (widget catalogue, default sizes, `layoutFor`): "Personalizar" opens edit mode to drag, resize, remove and add
 widgets; the layout of the screen size being edited is saved on the server, a size never arranged is derived from the
 desktop one; Automacao and Definicoes with tabs kept in
-`?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones), `components/`
+`?tab=`, Controlo, Login, Cargas, Viagens, Consumo; Cargas/Viagens switch to card lists on phones; Welcome: first-run wizard at
+`/bem-vindo`, outside the Shell, reached after the first-run password setup on Login and from the Shell's "account not
+set up" banner: MUI Stepper over region (`components/LocaleFields.tsx`, shared with Definicoes; partial `PUT
+/api/settings {locale}`), PSA account (`SetupWizard`; "Continue" once `/api/setup/state` says connected with OTP ready),
+Home (`POST /api/places/from-car`) and a summary; steps are skippable, nothing records that it was finished), `components/`
 (`ui.tsx` shared primitives: PageHeader, Section, StatCard, CardGrid, Segmented, ConfirmButton, Hint; TariffEditor,
-SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers), `format.ts`
-(pt-PT formatting). MiniMap uses plain leaflet on purpose: react-leaflet is not used because its Hippocratic License
+SetupWizard, PlacesEditor, MiniMap, charts, lists), `lib/` (tariff, slots, period, paging, pill helpers; `ticks.ts`: `timeTicks`/`hourTicks`, the explicit ticks
+of the numeric time axes of BatteryChart and ChargeCurve), `format.ts`
+(formatting in the active locale; consumption arrives as kWh/100 km and goes through `consumptionValue` (charts, null
+when distance per kWh has no value), `fmtConsumptionValue`/`fmtConsumption` and `consumptionUnit()`, which follow the
+`consumption` and `units` settings; `per100Value` is for cost per 100 km/mi only). MiniMap uses plain leaflet on purpose: react-leaflet is not used because its Hippocratic License
 conflicts with this project's GPL-3.0. Tests are vitest + Testing Library next to the code.
