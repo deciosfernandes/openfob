@@ -61,7 +61,8 @@ def current_locale() -> Locale:
     try:
         from . import store  # lazy: store imports modules that use this one
 
-        if store.is_open():
+        # no is_open yet: the store is still being imported (its imports build texts), so nothing is open
+        if getattr(store, "is_open", lambda: False)():
             cfg = store.get_config()
             loc = Locale(cfg.language, cfg.date_format, cfg.units, cfg.currency)
     except Exception as exc:  # never let a text fail the caller

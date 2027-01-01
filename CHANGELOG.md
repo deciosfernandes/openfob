@@ -15,6 +15,7 @@ All notable changes to OpenFob are listed here, newest first. The format follows
 
 ### Fixed
 
+- Start-up no longer logs six harmless `could not read the locale` warnings.
 - Image build: the frontend is built once, on the builder's own platform, instead of once per target
   architecture. The release workflow hung on `npm ci` under arm64 emulation.
 

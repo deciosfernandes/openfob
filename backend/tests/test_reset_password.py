@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -124,3 +126,10 @@ def test_messages_never_contain_the_password(logged, capsys):
     out = capsys.readouterr()
     assert NEW not in out.out + out.err
     assert t("reset.done") in out.out
+
+
+def test_importing_the_store_first_logs_no_locale_warning():
+    """The command imports the store before anything else: texts built while it is half imported use the defaults."""
+    done = subprocess.run([sys.executable, "-c", "import psacc.store"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0
+    assert "could not read the locale" not in done.stdout + done.stderr
