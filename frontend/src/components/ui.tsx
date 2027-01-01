@@ -15,7 +15,7 @@ const APP_NAME = 'OpenFob'
 /** App logo and name, for the sidebar and the login card. */
 export function Brand({ size = 28 }: { size?: number }) {
   return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'center' }}>
       <Box component="img" src="/favicon.svg" alt="" sx={{ width: size, height: size, display: 'block' }} />
       <Typography component="span" sx={{ fontSize: size * 0.64, fontWeight: 650, letterSpacing: '-0.02em' }}>
         {APP_NAME}
