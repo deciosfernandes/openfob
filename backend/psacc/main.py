@@ -5,6 +5,7 @@ Run with ``uvicorn psacc.main:app``. Tests build their own app with ``create_app
 
 import dataclasses
 import logging
+import importlib.metadata
 import os
 import sys
 from collections.abc import Callable
@@ -126,7 +127,13 @@ def create_app(db_url: str | None = None, gateway_factory: GatewayFactory | None
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"ok": True, "fake": os.environ.get("PSACC_FAKE") == "1"}
+        # version: the installed package; commit: PSACC_COMMIT, set by the image build (GIT_COMMIT build arg).
+        try:
+            version = importlib.metadata.version("psacc")
+        except importlib.metadata.PackageNotFoundError:
+            version = "unknown"
+        return {"ok": True, "fake": os.environ.get("PSACC_FAKE") == "1", "version": version,
+                "commit": os.environ.get("PSACC_COMMIT") or "unknown"}
 
     app.include_router(auth_api.router)
     for module in (status_api, automation_api, control_api, setup_api, places_api, history_api,

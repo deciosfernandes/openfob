@@ -45,7 +45,8 @@ def logged(client):
 
 
 def test_health_is_public(client):
-    assert client.get("/api/health").json() == {"ok": True, "fake": False}
+    body = client.get("/api/health").json()
+    assert (body["ok"], body["fake"]) == (True, False)
 
 
 def test_requires_login(client):
@@ -444,7 +445,7 @@ def test_spa_fallback_does_not_shadow_api(tmp_path, monkeypatch):
         assert "spa" in c.get("/").text
         assert "spa" in c.get("/automacao").text
         assert c.get("/api/nao-existe").status_code == 404
-        assert c.get("/api/health").json() == {"ok": True, "fake": False}
+        assert c.get("/api/health").json()["ok"] is True
 
 
 def test_setup_login_requires_package_name(logged, monkeypatch):
@@ -996,3 +997,14 @@ def test_delete_trip(logged):
     assert logged.delete(f"/api/trips/{gone.id}").status_code == 404
     assert logged.delete(f"/api/trips/{other.id}").status_code == 404  # another car's trip
     assert store.for_car("OTHERVIN").trips(10) == [other]
+
+
+def test_health_tells_which_build_is_running(client, monkeypatch):
+    import importlib.metadata
+
+    monkeypatch.delenv("PSACC_COMMIT", raising=False)
+    body = client.get("/api/health").json()
+    assert body["version"] == importlib.metadata.version("psacc")
+    assert body["commit"] == "unknown"
+    monkeypatch.setenv("PSACC_COMMIT", "abc1234")
+    assert client.get("/api/health").json()["commit"] == "abc1234"

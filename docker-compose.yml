@@ -1,7 +1,11 @@
 services:
   psacc:
-    # `docker compose pull` gets the published image; `docker compose up -d --build` builds this checkout instead.
-    build: .
+    # `docker compose pull` gets the published image; `GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build`
+    # builds this checkout instead (GIT_COMMIT is what /api/health reports as `commit`).
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     image: deciosfernandes/openfob:latest
     restart: unless-stopped
     ports:

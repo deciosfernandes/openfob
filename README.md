@@ -92,7 +92,9 @@ docker compose pull && docker compose up -d
 ```
 
 To build the image from the checkout instead of pulling it (needed on other architectures, or to run your own
-changes), use `docker compose up -d --build`.
+changes), use `GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build`.
+
+`http://<server>:3208/api/health` tells which build is running: `version` and `commit`.
 
 Without cloning, a `docker-compose.yml` with this content is enough:
 
