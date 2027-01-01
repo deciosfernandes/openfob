@@ -1,4 +1,6 @@
-FROM node:22-alpine AS frontend
+# The SPA is plain static files, the same for every architecture: build it once, on the builder's own platform.
+# (Under arm64 emulation on a GitHub runner `npm ci` hangs.)
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
