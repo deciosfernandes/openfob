@@ -24,7 +24,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "httpx"]
+dev = ["pytest", "pytest-cov", "ruff", "httpx"]
+# mutation testing (Linux/macOS, or Windows through Docker): see CONTRIBUTING.md
+mutation = ["mutmut>=3.10,<4"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["psacc"]
@@ -40,3 +42,47 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "W"]
+
+[tool.coverage.run]
+source = ["psacc"]
+branch = true
+
+[tool.coverage.report]
+# measured 88 % (lines + branches) on 01/01/2027; the gate sits a little below so only a real drop fails CI
+fail_under = 85
+show_missing = true
+skip_covered = true
+
+# Mutation testing of the pure logic only (no PSA I/O, API or store layers): `mutmut run` from backend/ on Linux.
+[tool.mutmut]
+source_paths = ["psacc"]
+only_mutate = [
+    "psacc/automation/decide.py",
+    "psacc/tariff/schedule.py",
+    "psacc/tariff/model.py",
+    "psacc/history/cost.py",
+    "psacc/history/charges.py",
+    "psacc/history/trips.py",
+    "psacc/places.py",
+    "psacc/i18n.py",
+    "psacc/auth.py",
+]
+pytest_add_cli_args_test_selection = [
+    "tests/test_decide.py",
+    "tests/test_decide_more.py",
+    "tests/test_schedule.py",
+    "tests/test_schedule_more.py",
+    "tests/test_tariff_model.py",
+    "tests/test_tariff_model_more.py",
+    "tests/test_cost.py",
+    "tests/test_cost_more.py",
+    "tests/test_charges.py",
+    "tests/test_charges_more.py",
+    "tests/test_trips.py",
+    "tests/test_trips_more.py",
+    "tests/test_places.py",
+    "tests/test_places_more.py",
+    "tests/test_i18n.py",
+    "tests/test_i18n_more.py",
+    "tests/test_auth_more.py",
+]

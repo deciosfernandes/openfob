@@ -17,6 +17,7 @@ NEW = "new-password"
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
     monkeypatch.delenv("PSACC_STATIC_DIR", raising=False)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)  # the suite may itself run as root (containers)
 
 
 @pytest.fixture

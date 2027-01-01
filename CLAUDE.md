@@ -19,6 +19,10 @@ Backend (from `backend/`, venv at `backend/.venv`; Windows paths shown, use `.ve
 .venv/Scripts/python -m pytest -q
 .venv/Scripts/python -m pytest tests/test_decide.py::test_name -q     # single test
 .venv/Scripts/python -m ruff check psacc tests
+.venv/Scripts/python -m pytest -q --cov                               # coverage (branch); fails under fail_under = 85 in pyproject.toml
+# mutation tests of the pure logic (mutmut needs fork: on Windows run it in a container), from the repo root:
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/backend:/src:ro" python:3.12 bash /src/tests/mutation_docker.sh
+# Linux/macOS, from backend/: pip install -c requirements.lock -e '.[dev,mutation]' && mutmut run && mutmut export-cicd-stats && python tests/mutation_score.py
 PSACC_FAKE=1 .venv/Scripts/python -m uvicorn psacc.main:app --port 8000   # demo mode, fake in-memory car
 ```
 
@@ -46,7 +50,18 @@ npm test            # vitest
 npm run lint        # oxlint
 npm run build       # tsc -b && vite build -> dist/
 npm run dev         # vite; /api proxied to http://127.0.0.1:8000
+npm run coverage    # vitest + v8 coverage -> coverage/; thresholds in vite.config.ts
+npm run mutation    # StrykerJS on src/lib/** and src/format.ts -> reports/mutation/mutation.html; breaks under 95 %
 ```
+
+Coverage and mutation testing: CI (`test.yml`) fails under the coverage thresholds (`[tool.coverage.report]` in
+`backend/pyproject.toml`, `test.coverage.thresholds` in `frontend/vite.config.ts`) and builds the image for amd64 and
+smoke-tests `/api/health` without pushing. `mutation.yml` (weekly + manual) mutates only the pure logic: backend
+`[tool.mutmut]` (decide, tariff, history, places, i18n formatters, auth; gate 95 % in `tests/mutation_score.py`),
+frontend `stryker.config.mjs` (`src/lib/**`, `src/format.ts`; `thresholds.break` 95). A surviving mutant means a
+behaviour no test checks: add a test that fails on it, or leave it if the change is not observable. New tests for
+those modules go in `tests/test_<area>_more.py` / next to the code, and the test file must be listed in
+`pytest_add_cli_args_test_selection` to count.
 
 Docker (repo root):
 

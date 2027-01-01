@@ -10,3 +10,7 @@ frontend/dist
 **/.pytest_cache
 **/.ruff_cache
 backend/tests
+backend/mutants
+frontend/reports
+frontend/coverage
+**/.stryker-tmp

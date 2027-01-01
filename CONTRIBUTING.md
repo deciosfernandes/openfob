@@ -110,6 +110,31 @@ the fix. Backend tests stub the transport (`tests/psa_fakes.py`) and must not re
 use vitest and Testing Library and live next to the code they cover. Test data must be invented: no real VIN,
 token, position or account.
 
+## Mutation tests
+
+Coverage says which lines ran; mutation testing says whether a test would notice if they were wrong. It runs weekly
+in CI (`mutation` workflow, also startable by hand) on the pure logic only, and fails under 95 %.
+
+Frontend (from `frontend/`, about a minute):
+
+    npm run mutation          # report: reports/mutation/mutation.html
+
+Backend: mutmut needs `fork`, so on Windows run it in a container (from the repository root, about two minutes):
+
+    # Git Bash
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/backend:/src:ro" python:3.12 bash /src/tests/mutation_docker.sh
+    # PowerShell
+    docker run --rm -v "${PWD}\backend:/src:ro" python:3.12 bash /src/tests/mutation_docker.sh
+
+On Linux or macOS, from `backend/`:
+
+    pip install -c requirements.lock -e '.[dev,mutation]'
+    mutmut run && mutmut export-cicd-stats && python tests/mutation_score.py
+    mutmut results            # the survivors; `mutmut show <name>` prints one as a diff
+
+The container prints every surviving mutant as a diff, then the score. For each survivor: if the change alters
+behaviour, write a test that fails with it; if nothing observable changes (an equivalent mutant), leave it.
+
 ## Commits
 
 [Conventional Commits](https://www.conventionalcommits.org/), as in `git log`: `type(scope): what changes`, with

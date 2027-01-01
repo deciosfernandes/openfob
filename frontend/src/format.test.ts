@@ -1,19 +1,28 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ageText,
+  consumptionUnit,
   currencySymbol,
+  distanceUnit,
   distanceValue,
+  fmtClock,
   fmtConsumption,
   fmtCostPer100,
   fmtDate,
+  fmtDateTime,
   fmtDistance,
   fmtHour,
+  fmtInt,
   fmtMinutes,
   fmtMoney,
   fmtNum,
   fmtPct,
   fmtShortDate,
   fmtSpeed,
+  fmtWeekday,
+  intlLocale,
+  per100Value,
+  speedUnit,
 } from './format'
 import { applyLocale, DEFAULT_LOCALE } from './i18n/core'
 import type { Locale } from './i18n/types'
@@ -97,5 +106,117 @@ describe('format: currency (symbol only, never converted)', () => {
   it('EUR in English', () => {
     use({ language: 'en' })
     expect(fmtMoney(0.1234)).toBe('€0.12')
+  })
+})
+
+describe('format: every formatter right after a locale change', () => {
+  // the formatters are rebuilt when the locale changes: each one must keep its own options
+  const night = '2026-11-13T00:30:00Z' // Thursday 12/11, 23:30 in the Azores (winter, UTC-1)
+
+  it('English: Azores day, weekday names, whole numbers, one decimal', () => {
+    use({ language: 'en' })
+    expect(intlLocale()).toBe('en-GB')
+    expect(fmtDate(night)).toBe('12/11/2026')
+    expect(fmtShortDate(night)).toBe('12/11')
+    expect(fmtHour(night)).toBe('23:30')
+    expect(fmtDateTime(night)).toBe('12/11/2026 23:30')
+    expect(fmtWeekday(night)).toBe('Thu')
+    expect(fmtWeekday(night, 'short')).toBe('Thu')
+    expect(fmtWeekday(night, 'long')).toBe('Thursday')
+    expect(fmtInt(312.6)).toBe('313')
+    expect(fmtDistance(312.6)).toBe('313 km')
+    expect(fmtPct(79.6)).toBe('80%')
+    expect(fmtNum(15)).toBe('15.0')
+    expect(fmtNum(15.26)).toBe('15.3')
+  })
+
+  it('Portuguese: Azores day, weekday names, whole numbers, one decimal', () => {
+    use({ language: 'en' })
+    use({ language: 'pt' })
+    expect(intlLocale()).toBe('pt-PT')
+    expect(fmtDate(night)).toBe('12/11/2026')
+    expect(fmtHour(night)).toBe('23h30')
+    expect(fmtDateTime('2026-11-12T10:05:00Z')).toBe('12/11/2026 09h05')
+    expect(fmtWeekday(night, 'long')).toBe('quinta-feira')
+    expect(fmtWeekday(night)).not.toBe('quinta-feira')
+    expect(fmtWeekday(night)).toMatch(/^qui/)
+    expect(fmtInt(312.6)).toBe('313')
+    expect(fmtPct(79.6)).toBe('80 %')
+    expect(fmtNum(15)).toBe('15,0')
+  })
+})
+
+describe('format: units', () => {
+  it('metric names and values are the stored ones', () => {
+    expect([distanceUnit(), speedUnit(), consumptionUnit()]).toEqual(['km', 'km/h', 'kWh/100 km'])
+    expect(distanceValue(100)).toBe(100)
+    expect(per100Value(15.2)).toBe(15.2)
+    expect(fmtSpeed(25.4)).toBe('25 km/h')
+    expect(fmtCostPer100(2.1)).toBe('2,10 €/100 km')
+  })
+  it('imperial names, and values converted both ways round', () => {
+    use({ units: 'imperial' })
+    expect([distanceUnit(), speedUnit(), consumptionUnit()]).toEqual(['mi', 'mph', 'kWh/100 mi'])
+    expect(distanceValue(160.9344)).toBeCloseTo(100)
+    expect(per100Value(10)).toBeCloseTo(16.09344) // per 100 mi is more than per 100 km
+  })
+})
+
+describe('format: currency symbol', () => {
+  it('is the euro by default', () => {
+    expect(currencySymbol()).toBe('€')
+  })
+})
+
+describe('format: minutes since midnight', () => {
+  it('as prose in Portuguese, dropping the minutes on the hour', () => {
+    expect(fmtMinutes(6 * 60 + 50)).toBe('06h50')
+    expect(fmtMinutes(18 * 60)).toBe('18h')
+    expect(fmtMinutes(5)).toBe('00h05')
+    expect(fmtMinutes(0)).toBe('00h')
+    expect(fmtMinutes(1440)).toBe('24h')
+  })
+  it('as prose in English, always with the minutes', () => {
+    use({ language: 'en' })
+    expect(fmtMinutes(6 * 60 + 50)).toBe('06:50')
+    expect(fmtMinutes(5)).toBe('00:05')
+    expect(fmtMinutes(0)).toBe('00:00')
+  })
+  it('as the value of a time input, whatever the language', () => {
+    expect(fmtClock(6 * 60 + 50)).toBe('06:50')
+    expect(fmtClock(5)).toBe('00:05')
+    expect(fmtClock(0)).toBe('00:00')
+    expect(fmtClock(1440)).toBe('24:00')
+    expect(fmtClock(13 * 60 + 7)).toBe('13:07')
+  })
+})
+
+describe('format: age of the data', () => {
+  it('is unknown when the age is unknown', () => {
+    expect(ageText(null)).toBeNull()
+  })
+  it('is "just now" under a minute, then minutes, then whole hours', () => {
+    expect(ageText(0)).toBe('agora mesmo')
+    expect(ageText(0.9)).toBe('agora mesmo')
+    expect(ageText(1)).toBe('há 1 min')
+    expect(ageText(59)).toBe('há 59 min')
+    expect(ageText(60)).toBe('há 1 h')
+    expect(ageText(119)).toBe('há 1 h')
+    expect(ageText(150)).toBe('há 2 h')
+  })
+  it('in English', () => {
+    use({ language: 'en' })
+    expect(ageText(0)).toBe('just now')
+    expect(ageText(150)).toBe('2 h ago')
+  })
+})
+
+describe('format: short date from an ISO day or an instant', () => {
+  it('takes an ISO day as written, with no time zone involved', () => {
+    expect(fmtShortDate('2026-11-02')).toBe('02/11')
+  })
+  it('takes an instant on the Azores calendar', () => {
+    expect(fmtShortDate('2026-11-13T00:30:00Z')).toBe('12/11')
+    expect(fmtShortDate(new Date('2026-11-13T00:30:00Z'))).toBe('12/11')
   })
 })
