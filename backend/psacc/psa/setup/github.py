@@ -1,5 +1,6 @@
 import bz2
 import logging
+import os
 from hashlib import sha1
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def get_github_sha_from_file(user, repo, directory, filename):
     return file_info["sha"]
 
 
-def github_file_need_to_be_downloaded(user, repo, directory, filename, local_path: Path):
+def github_file_need_to_be_downloaded(user, repo, directory, filename, local_path: Path | str):
     try:
         with open(local_path, 'rb') as file_for_hash:
             data = file_for_hash.read()
@@ -42,9 +43,14 @@ def urlretrieve_from_github(user, repo, directory, filename, dest_dir: Path, bra
     if Path(filename).name != filename or filename in ("", ".", ".."):
         raise ValueError("filename must be a plain file name")  # never a path: it is joined to dest_dir
     archive_name = filename + ".bz2"
-    archive_path, local_path = dest_dir / archive_name, dest_dir / filename
+    # Normalised and checked to stay inside dest_dir (also what the code scanner recognises as safe).
+    base = os.path.normpath(str(dest_dir))
+    archive_path = os.path.normpath(os.path.join(base, archive_name))
+    local_path = os.path.normpath(os.path.join(base, filename))
+    if not archive_path.startswith(base + os.sep) or not local_path.startswith(base + os.sep):
+        raise ValueError("download path outside the destination folder")
     stale = github_file_need_to_be_downloaded(user, repo, directory, archive_name, archive_path)
-    if stale or not local_path.is_file():
+    if stale or not os.path.isfile(local_path):
         with open(archive_path, 'wb') as f:
             url = "https://github.com/{}/{}/raw/{}/{}{}".format(user, repo, branch, directory, archive_name)
             r = requests.get(url,
@@ -60,4 +66,4 @@ def urlretrieve_from_github(user, repo, directory, filename, dest_dir: Path, bra
                 f.write(chunk)
         with bz2.BZ2File(archive_path, 'rb') as file, open(local_path, 'wb') as out_file:
             out_file.write(file.read())
-    return local_path
+    return Path(local_path)
