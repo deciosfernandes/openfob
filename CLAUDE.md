@@ -57,6 +57,42 @@ docker compose up -d --build                        # compose publishes host por
 docker compose pull && docker compose up -d         # published image deciosfernandes/openfob (amd64, arm64)
 ```
 
+## Releases
+
+Every change that lands on `main` and alters what the image runs (backend or frontend code, dependencies,
+`Dockerfile`, `docker-entrypoint.sh`) ends with a release: version bump, Docker image, git tag, GitHub release.
+Docs-only and CI-only changes do not. Group the commits of one piece of work into one release. Pushing the
+image and publishing the release are outward-facing: do them when the user asked for the change to be shipped,
+otherwise finish the work and ask.
+
+Version: semver, `X.Y.Z` (patch = fixes, dependencies, packaging; minor = new features; major = breaking for an
+existing install, e.g. a manual step on update). The same number goes in `backend/pyproject.toml` (`version`),
+`frontend/package.json` and `frontend/package-lock.json` (twice: top level and `packages[""]`).
+
+Steps, in this order, from a clean tree on `main` with tests, lint and build passing:
+
+```bash
+# 1. bump the three version fields, commit (`chore(release): X.Y.Z`) and push
+# 2. image for both architectures, pushed as X.Y.Z and latest (builder created once:
+#    docker buildx create --name openfob-multi --driver docker-container)
+docker buildx build --builder openfob-multi --platform linux/amd64,linux/arm64 \
+  -t deciosfernandes/openfob:X.Y.Z -t deciosfernandes/openfob:latest --push .
+# 3. check what was pushed: both platforms, then run it
+docker buildx imagetools inspect deciosfernandes/openfob:X.Y.Z
+docker run -d --rm --name openfob-smoke -p 127.0.0.1:5055:5000 deciosfernandes/openfob:X.Y.Z
+curl -s http://127.0.0.1:5055/api/health      # {"ok": true, "fake": false}; then docker stop openfob-smoke
+# 4. tag the commit the image was built from, then the release
+git tag vX.Y.Z && git push origin vX.Y.Z
+gh release create vX.Y.Z --verify-tag --title "OpenFob X.Y.Z" --notes-file notes.md
+```
+
+The tag always points at the commit the image was built from: build after the last commit of the release, never
+before. Create and push the tag first (`gh release create --target <short sha>` is refused). Release notes are
+written by hand, in English: what changed for the user, what was held back, and the update commands
+(`cp -r data data-backup`, `git pull`, `docker compose pull && docker compose up -d`). The arm64 build runs under
+emulation and takes several minutes; a failed blob upload is retried by Docker on its own. Never move or reuse a
+published version tag, on git or on Docker Hub: a fix is a new patch version.
+
 Env: `PSACC_DATA_DIR` (default `./data`), `PSACC_STATIC_DIR` (built SPA, set in the image), `PSACC_FAKE=1`
 (dev only, never in the image). Python line length 120, ruff lint.
 
