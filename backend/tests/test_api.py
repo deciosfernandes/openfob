@@ -1061,6 +1061,7 @@ def test_database_from_before_the_total_paid_gets_the_column(tmp_path):
         conn.execute(text("ALTER TABLE chargesessionrow DROP COLUMN cost_override_eur"))
     store.init_db(url)
     assert "cost_override_eur" in {c["name"] for c in inspect(engine).get_columns("chargesessionrow")}
+    engine.dispose()
 
 
 def test_consumption_counts_the_total_paid_of_a_charge_without_known_energy(logged):

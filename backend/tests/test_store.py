@@ -171,3 +171,13 @@ def test_capacity_default_and_range():
     for bad in (9, 151):
         with pytest.raises(ValueError):
             AppConfig(battery_capacity_kwh=bad)
+
+
+def test_init_db_again_closes_the_connections_of_the_previous_database(tmp_path):
+    """Python 3.13+ warns about a SQLite connection that is dropped without being closed."""
+    store.init_db(f"sqlite:///{tmp_path / 'first.db'}")
+    store.get_config()
+    first = store._engine
+    assert first.pool.checkedin() == 1
+    store.init_db(f"sqlite:///{tmp_path / 'second.db'}")
+    assert first.pool.checkedin() == 0
